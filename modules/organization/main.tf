@@ -24,12 +24,12 @@ locals {
 
   # An entry is an id (r-... / ou-...), "Root", or an OU name.
   ou_is_id = {
-    for e in var.organizational_units :
+    for e in distinct(var.organizational_units) :
     e => can(regex("^r-[0-9a-z]{4,32}$", e)) || can(regex("^ou-[0-9a-z]{4,32}-[a-z0-9]{8,32}$", e))
   }
 
   ou_name_matches = {
-    for e in var.organizational_units :
+    for e in distinct(var.organizational_units) :
     e => [for c in data.aws_organizations_organizational_unit_descendant_organizational_units.all.children : c.id if c.name == e]
     if !local.ou_is_id[e] && e != "Root"
   }
@@ -48,7 +48,7 @@ locals {
   tag_exclusion_enabled = length(var.exclude_account_tags) > 0
   tagged_account_ids = [
     for id, r in data.aws_organizations_resource_tags.account :
-    id if alltrue([for k, v in var.exclude_account_tags : lookup(r.tags, k, null) == v])
+    id if alltrue([for k, v in var.exclude_account_tags : try(r.tags[k], null) == v])
   ]
   excluded_account_ids = distinct(concat(var.excluded_account_ids, local.tagged_account_ids))
 }
@@ -104,9 +104,9 @@ resource "aws_cloudformation_stack" "access" {
   }
 
   timeouts {
-    create = "60m"
-    update = "60m"
-    delete = "60m"
+    create = "${var.stack_timeout_minutes}m"
+    update = "${var.stack_timeout_minutes}m"
+    delete = "${var.stack_timeout_minutes}m"
   }
 }
 
@@ -148,9 +148,9 @@ resource "aws_cloudformation_stack" "install" {
   }
 
   timeouts {
-    create = "60m"
-    update = "60m"
-    delete = "60m"
+    create = "${var.stack_timeout_minutes}m"
+    update = "${var.stack_timeout_minutes}m"
+    delete = "${var.stack_timeout_minutes}m"
   }
 }
 
@@ -158,4 +158,5 @@ resource "streamsec_aws_organization_install_ack" "this" {
   organization_id         = streamsec_aws_organization.this.id
   install_stack_id        = aws_cloudformation_stack.install.id
   install_parameters_hash = sha256(jsonencode([local.folders, local.collector_skip_account_ids, local.realtime_regions, var.retry_token]))
+  timeout_minutes         = var.stack_timeout_minutes
 }

@@ -10,6 +10,7 @@ Connects a whole AWS organization to Stream Security (posture scan and real-time
 - Give top-level OUs only.
 - `exclude_account_tags` is read at each plan. A newly tagged account is excluded at the next apply (with `auto_onboard = true`, Stream can scan it until then). Big organizations plan slower (one tag call per account).
 - Any stack change also takes the newest `-latest` template. To take an update listed in `template_updates`, set `retry_token` to its value.
+- If the install stack create runs past `stack_timeout_minutes`, run `terraform untaint` on `aws_cloudformation_stack.install` instead of letting the next apply replace it.
 
 <!-- BEGIN_TF_DOCS -->
 ## Requirements
@@ -60,6 +61,7 @@ No modules.
 | <a name="input_realtime_regions"></a> [realtime\_regions](#input\_realtime\_regions) | Regions for real-time events. null = Stream default, [] = real-time off. A non-empty list must contain us-east-1. | `list(string)` | `null` | no |
 | <a name="input_regions_to_skip"></a> [regions\_to\_skip](#input\_regions\_to\_skip) | Regions Stream does not scan. Must not contain us-east-1. | `list(string)` | `[]` | no |
 | <a name="input_retry_token"></a> [retry\_token](#input\_retry\_token) | Any string. Change it to re-run both stacks, or to take an update listed in the template\_updates output. | `string` | `""` | no |
+| <a name="input_stack_timeout_minutes"></a> [stack\_timeout\_minutes](#input\_stack\_timeout\_minutes) | Minutes to wait for each CloudFormation stack, and for the install to finish in Stream. | `number` | `60` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | Tags for the CloudFormation stacks. | `map(string)` | `{}` | no |
 
 ## Outputs

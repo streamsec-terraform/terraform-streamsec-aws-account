@@ -77,3 +77,14 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "stack_timeout_minutes" {
+  description = "Minutes to wait for each CloudFormation stack, and for the install to finish in Stream."
+  type        = number
+  default     = 60
+
+  validation {
+    condition     = var.stack_timeout_minutes >= 1
+    error_message = "stack_timeout_minutes must be at least 1."
+  }
+}
