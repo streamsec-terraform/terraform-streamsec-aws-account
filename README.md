@@ -1,6 +1,8 @@
 # StreamSec - AWS Account Integration using Terraform
 Terraform module for AWS tenant
 
+To connect a whole AWS organization, use [`modules/organization`](modules/organization).
+
 <!-- BEGIN_TF_DOCS -->
 ## Requirements
 
