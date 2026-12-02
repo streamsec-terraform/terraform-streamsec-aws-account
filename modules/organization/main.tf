@@ -71,6 +71,10 @@ resource "streamsec_aws_organization" "this" {
       condition     = length(local.ou_name_problems) == 0
       error_message = join("; ", local.ou_name_problems)
     }
+    precondition {
+      condition     = length(var.included_account_ids) == 0 || (length(var.excluded_account_ids) == 0 && length(var.exclude_account_tags) == 0)
+      error_message = "included_account_ids cannot be set together with excluded_account_ids or exclude_account_tags."
+    }
   }
 }
 
@@ -108,13 +112,6 @@ resource "streamsec_aws_organization_connect" "this" {
   excluded_account_ids    = local.excluded_account_ids
 
   depends_on = [aws_cloudformation_stack.access]
-
-  lifecycle {
-    precondition {
-      condition     = length(var.included_account_ids) == 0 || (length(var.excluded_account_ids) == 0 && length(var.exclude_account_tags) == 0)
-      error_message = "included_account_ids cannot be set together with excluded_account_ids or exclude_account_tags."
-    }
-  }
 }
 
 locals {
