@@ -5,11 +5,18 @@ data "aws_region" "current" {}
 data "aws_organizations_organization" "this" {}
 
 locals {
-  root_id = data.aws_organizations_organization.this.roots[0].id
+  root_id = try(data.aws_organizations_organization.this.roots[0].id, "") # empty for a member account
 }
 
 data "aws_organizations_organizational_unit_descendant_organizational_units" "all" {
   parent_id = local.root_id
+
+  lifecycle {
+    precondition {
+      condition     = data.aws_caller_identity.current.account_id == data.aws_organizations_organization.this.master_account_id
+      error_message = "Run this module with credentials of the management account."
+    }
+  }
 }
 
 locals {
