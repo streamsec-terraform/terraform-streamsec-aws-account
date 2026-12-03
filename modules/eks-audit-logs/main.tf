@@ -48,10 +48,12 @@ locals {
     if length(ids) != 1
   ]
 
-  organizational_unit_ids = distinct([
+  # Sorted, so a reorder does not replace an organization source.
+  organizational_unit_ids = sort(distinct([
     for e in var.organizational_units :
     e == "Root" ? local.root_id : (local.ou_is_id[e] ? e : try(local.ou_name_matches[e][0], e))
-  ])
+  ]))
+  regions = sort(distinct(var.regions))
 
   trusted_access = local.org ? contains(local.organization.aws_service_access_principals, "member.org.stacksets.cloudformation.amazonaws.com") : true
 }
@@ -66,7 +68,7 @@ resource "streamsec_aws_log_source" "this" {
   account_id      = local.org ? null : data.streamsec_aws_account.this[0].id
   organization_id = var.organization_id
   ou_ids          = local.org ? local.organizational_unit_ids : null
-  regions         = var.regions
+  regions         = local.regions
   retry_token     = var.retry_token
 
   lifecycle {
@@ -97,7 +99,7 @@ resource "aws_cloudformation_stack" "this" {
 
   parameters = merge(
     streamsec_aws_log_source.this.parameters,
-    local.org ? {} : { Regions = join(",", var.regions) },
+    local.org ? {} : { Regions = join(",", local.regions) },
     var.retry_token == null ? {} : { RetryToken = var.retry_token },
   )
 
@@ -115,6 +117,6 @@ resource "streamsec_aws_log_source_install_ack" "this" {
   triggers = {
     stack_id     = aws_cloudformation_stack.this.id
     template_url = streamsec_aws_log_source.this.template_url
-    regions      = join(",", var.regions)
+    regions      = join(",", local.regions)
   }
 }

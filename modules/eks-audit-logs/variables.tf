@@ -17,7 +17,7 @@ variable "organizational_units" {
 }
 
 variable "organization_id" {
-  description = "Stream Security id of the connected organization (module.<organization>.organization_id). Lets Stream read the StackSet. Only with organizational_units."
+  description = "Stream Security id of the connected organization (module.<organization>.organization_id). Lets Stream read the StackSet. Only with organizational_units. Connect the organization first, or add depends_on = [module.<organization>] to this module call."
   type        = string
   default     = null
 }

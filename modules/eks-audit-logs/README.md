@@ -3,7 +3,7 @@
 Sends EKS audit logs to Stream Security, for the account of the AWS credentials or for organizational units.
 
 - Without `organizational_units`: the account of the AWS credentials. The Stream Security account must exist before the plan.
-- With `organizational_units`: run it with credentials of the management account. Pass `organization_id = module.<organization>.organization_id` so Stream can read the StackSet.
+- With `organizational_units`: run it with credentials of the management account. Pass `organization_id = module.<organization>.organization_id` so Stream can read the StackSet. Connect the organization first, or add `depends_on = [module.<organization>]` to this module call: Stream refuses a source for an organization that is not connected yet.
 - A change of `regions` replaces an organization source.
 - Do not use `create_before_destroy`: Stream refuses a second source for the same EKS account.
 
@@ -43,7 +43,7 @@ No modules.
 
 | Name | Description | Type | Default | Required |
 | ---- | ----------- | ---- | ------- | :------: |
-| <a name="input_organization_id"></a> [organization\_id](#input\_organization\_id) | Stream Security id of the connected organization (module.<organization>.organization\_id). Lets Stream read the StackSet. Only with organizational\_units. | `string` | `null` | no |
+| <a name="input_organization_id"></a> [organization\_id](#input\_organization\_id) | Stream Security id of the connected organization (module.<organization>.organization\_id). Lets Stream read the StackSet. Only with organizational\_units. Connect the organization first, or add depends\_on = [module.<organization>] to this module call. | `string` | `null` | no |
 | <a name="input_organizational_units"></a> [organizational\_units](#input\_organizational\_units) | Organizational units to connect: OU names, OU ids (ou-...), or the root (Root or r-...). Empty = only the account of the AWS credentials. | `list(string)` | `[]` | no |
 | <a name="input_regions"></a> [regions](#input\_regions) | Regions of the EKS clusters. A change replaces an organization source. | `list(string)` | n/a | yes |
 | <a name="input_retry_token"></a> [retry\_token](#input\_retry\_token) | Change it to deploy the newest stack template and re-run failed StackSet instances. | `string` | `null` | no |

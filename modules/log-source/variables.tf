@@ -26,6 +26,14 @@ variable "folders" {
     ])
     error_message = "A folder must not be empty or start with / or a space, and must not contain , \" \\ * ? or $${."
   }
+
+  validation {
+    condition = alltrue([
+      for f in var.folders :
+      length(f) + (length(regexall("/$", f)) > 0 ? 0 : 1) <= 1024 && length(regexall("[\\x00-\\x1f]", f)) == 0
+    ])
+    error_message = "A folder, with its trailing /, must have at most 1024 characters, and no control characters."
+  }
 }
 
 variable "kms_key_arn" {
