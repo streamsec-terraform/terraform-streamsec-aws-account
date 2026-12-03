@@ -5,6 +5,8 @@ To connect a whole AWS organization, use [`modules/organization`](modules/organi
 
 To connect an S3 bucket of logs, use [`modules/log-source`](modules/log-source).
 
+To send EKS audit logs, use [`modules/eks-audit-logs`](modules/eks-audit-logs).
+
 <!-- BEGIN_TF_DOCS -->
 ## Requirements
 
