@@ -15,7 +15,7 @@ variable "organizational_units" {
 }
 
 variable "realtime_regions" {
-  description = "Regions for real-time events. null = Stream default, [] = real-time off. A non-empty list must contain us-east-1."
+  description = "Regions for real-time events. null = what Stream found, which can mean real-time off. [] = real-time off. A non-empty list must contain us-east-1."
   type        = list(string)
   default     = null
 
@@ -67,7 +67,7 @@ variable "exclude_account_tags" {
 }
 
 variable "retry_token" {
-  description = "Any string. Change it to re-run both stacks, or to take an update listed in the template_updates output."
+  description = "Any string. A change updates both stacks (access and install). Set it to a value in the template_updates output to take that update."
   type        = string
   default     = ""
 }
@@ -84,7 +84,7 @@ variable "stack_timeout_minutes" {
   default     = 60
 
   validation {
-    condition     = var.stack_timeout_minutes >= 1
-    error_message = "stack_timeout_minutes must be at least 1."
+    condition     = var.stack_timeout_minutes >= 1 && floor(var.stack_timeout_minutes) == var.stack_timeout_minutes
+    error_message = "stack_timeout_minutes must be a whole number of at least 1."
   }
 }

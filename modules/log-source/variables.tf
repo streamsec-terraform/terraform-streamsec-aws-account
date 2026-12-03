@@ -18,6 +18,7 @@ variable "folders" {
   description = "Folders for read = only (up to 10) or skip (up to 100). A missing trailing / is added."
   type        = list(string)
   default     = []
+  nullable    = false
 
   validation {
     condition = alltrue([
