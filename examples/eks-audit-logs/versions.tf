@@ -4,7 +4,7 @@ terraform {
   required_providers {
     streamsec = {
       source  = "streamsec-terraform/streamsec"
-      version = ">= 1.17.0"
+      version = ">= 1.16.0"
     }
     aws = {
       source  = "hashicorp/aws"
