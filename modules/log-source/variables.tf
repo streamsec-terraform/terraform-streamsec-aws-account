@@ -1,5 +1,5 @@
 variable "bucket_name" {
-  description = "Name of the S3 bucket of logs. It must be in the account of the AWS credentials."
+  description = "S3 bucket of logs, in the account of the AWS credentials."
   type        = string
 }
 
@@ -37,19 +37,19 @@ variable "folders" {
 }
 
 variable "kms_key_arn" {
-  description = "KMS key ARN of the bucket files, not an alias. null = found by Stream at plan."
+  description = "KMS key ARN of the bucket files. null = Stream finds it at plan."
   type        = string
   default     = null
 }
 
 variable "kms_grant" {
-  description = "Create a KMS grant (Decrypt) for the collector role when the key is in this account."
+  description = "Create a KMS grant for the collector role (key in this account only)."
   type        = bool
   default     = true
 }
 
 variable "delivery_mode" {
-  description = "How the collector learns of new files: eventbridge (the stack turns on the bucket's EventBridge notifications; with aws_s3_bucket_notification, set eventbridge = true there), sqs, sns or controltower (both need topic_arn)."
+  description = "How new files reach the collector: eventbridge, sqs, sns or controltower."
   type        = string
   default     = "eventbridge"
 
@@ -60,7 +60,7 @@ variable "delivery_mode" {
 }
 
 variable "topic_arn" {
-  description = "SNS topic ARN for delivery_mode sns or controltower. Must be null for the other modes."
+  description = "SNS topic ARN, for sns and controltower only."
   type        = string
   default     = null
 }
@@ -78,7 +78,7 @@ variable "retry_token" {
 }
 
 variable "stack_timeout_minutes" {
-  description = "Minutes to wait for the CloudFormation stack, and for the install to finish in Stream."
+  description = "Minutes to wait for the stack and for Stream to read it."
   type        = number
   default     = 30
 

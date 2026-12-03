@@ -10,26 +10,26 @@ variable "regions" {
 }
 
 variable "organizational_units" {
-  description = "Organizational units to connect: OU names, OU ids (ou-...), or the root (Root or r-...). Empty = only the account of the AWS credentials."
+  description = "OU names, OU ids or Root. Empty = only the account of the AWS credentials."
   type        = list(string)
   default     = []
   nullable    = false
 }
 
 variable "organization_id" {
-  description = "Stream Security id of the connected organization (module.<organization>.organization_id). Lets Stream read the StackSet. Only with organizational_units. Connect the organization first, or add depends_on = [module.<organization>] to this module call."
+  description = "Stream id of the connected organization (module.<organization>.organization_id). Only with organizational_units."
   type        = string
   default     = null
 }
 
 variable "retry_token" {
-  description = "Change it to deploy the newest stack template and re-run failed StackSet instances."
+  description = "Change it to deploy the newest template and re-run failed StackSet instances."
   type        = string
   default     = null
 }
 
 variable "stack_timeout_minutes" {
-  description = "Minutes to wait for the CloudFormation stack, and for the install to finish in Stream."
+  description = "Minutes to wait for the stack and for Stream to read it."
   type        = number
   default     = 30
 

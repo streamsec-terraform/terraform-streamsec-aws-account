@@ -14,7 +14,7 @@ output "collector_role_arn" {
 }
 
 output "kms_key_policy_statement" {
-  description = "Key policy statement that lets the collector decrypt the bucket files. Give it to the key owner when the key is in another account. null when there is no key."
+  description = "Key policy statement for a KMS key in another account. null without a key."
   value = local.kms_key_arn == null ? null : jsonencode({
     Sid       = "StreamSecurityLogCollector"
     Effect    = "Allow"
