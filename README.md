@@ -3,6 +3,8 @@ Terraform module for AWS tenant
 
 To connect a whole AWS organization, use [`modules/organization`](modules/organization).
 
+To connect an S3 bucket of logs, use [`modules/log-source`](modules/log-source).
+
 <!-- BEGIN_TF_DOCS -->
 ## Requirements
 
