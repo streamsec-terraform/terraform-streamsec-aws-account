@@ -9,7 +9,7 @@ output "role_name" {
 }
 
 output "install_stack_id" {
-  description = "Id of the install CloudFormation stack."
+  description = "Id of the install CloudFormation stack. Known once the organization is connected; pass it to wait_for of log-source and eks-audit-logs."
   value       = aws_cloudformation_stack.install.id
 }
 

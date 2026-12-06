@@ -1,6 +1,8 @@
 data "aws_caller_identity" "current" {}
 
 locals {
+  # "" once var.wait_for is known; unknown until then, so the Stream lookups below wait for it.
+  wait    = var.wait_for == null ? "" : substr(var.wait_for, 0, 0)
   buckets = toset(var.bucket_names)
   # Same as Stream: a folder ends with /.
   folders = [for f in var.folders : length(regexall("/$", f)) > 0 ? f : "${f}/"]
@@ -12,7 +14,7 @@ data "aws_s3_bucket" "this" {
 }
 
 data "streamsec_aws_account" "this" {
-  cloud_account_id = data.aws_caller_identity.current.account_id
+  cloud_account_id = "${data.aws_caller_identity.current.account_id}${local.wait}"
 }
 
 resource "streamsec_aws_log_source" "this" {
@@ -31,6 +33,26 @@ resource "streamsec_aws_log_source" "this" {
   retry_token     = var.retry_token
 }
 
+locals {
+  # Stack parameters except the NoEcho CollectionToken.
+  stack_inputs = { for b in local.buckets : b => merge(
+    { for k, v in streamsec_aws_log_source.this[b].parameters : k => v if k != "CollectionToken" },
+    { Read = var.read, Folders = join(",", local.folders) },
+  ) }
+}
+
+# The token as the stack needs it: real on create or change, **** otherwise (see the resource docs).
+resource "streamsec_aws_stack_token" "this" {
+  for_each = local.buckets
+
+  value = streamsec_aws_log_source.this[each.key].parameters["CollectionToken"]
+  triggers = merge(local.stack_inputs[each.key], {
+    name         = streamsec_aws_log_source.this[each.key].stack_name
+    region       = streamsec_aws_log_source.this[each.key].stack_region
+    template_url = streamsec_aws_log_source.this[each.key].template_url
+  })
+}
+
 resource "aws_cloudformation_stack" "this" {
   for_each = local.buckets
 
@@ -39,9 +61,8 @@ resource "aws_cloudformation_stack" "this" {
   template_url = streamsec_aws_log_source.this[each.key].template_url
   capabilities = ["CAPABILITY_NAMED_IAM", "CAPABILITY_IAM"]
 
-  parameters = merge(streamsec_aws_log_source.this[each.key].parameters, {
-    Read    = var.read
-    Folders = join(",", local.folders)
+  parameters = merge(local.stack_inputs[each.key], {
+    CollectionToken = streamsec_aws_stack_token.this[each.key].parameter
   })
 
   timeouts {

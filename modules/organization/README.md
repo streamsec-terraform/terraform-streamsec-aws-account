@@ -13,6 +13,7 @@ Connects a whole AWS organization to Stream Security (posture scan and real-time
 - A `retry_token` change updates both stacks (access and install).
 - `realtime_regions = null` keeps what Stream found, which can mean real-time off.
 - If the install stack create runs past `stack_timeout_minutes`, run `terraform untaint` on `aws_cloudformation_stack.install` instead of letting the next apply replace it.
+- Do not change or delete the stacks outside Terraform. If one was deleted, run `terraform apply -replace` on its `streamsec_aws_stack_token`.
 
 <!-- BEGIN_TF_DOCS -->
 ## Requirements
@@ -43,6 +44,8 @@ No modules.
 | [streamsec_aws_organization.this](https://registry.terraform.io/providers/streamsec-terraform/streamsec/latest/docs/resources/aws_organization) | resource |
 | [streamsec_aws_organization_connect.this](https://registry.terraform.io/providers/streamsec-terraform/streamsec/latest/docs/resources/aws_organization_connect) | resource |
 | [streamsec_aws_organization_install_ack.this](https://registry.terraform.io/providers/streamsec-terraform/streamsec/latest/docs/resources/aws_organization_install_ack) | resource |
+| [streamsec_aws_stack_token.access](https://registry.terraform.io/providers/streamsec-terraform/streamsec/latest/docs/resources/aws_stack_token) | resource |
+| [streamsec_aws_stack_token.install](https://registry.terraform.io/providers/streamsec-terraform/streamsec/latest/docs/resources/aws_stack_token) | resource |
 | [aws_caller_identity.current](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/caller_identity) | data source |
 | [aws_organizations_organization.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/organizations_organization) | data source |
 | [aws_organizations_organizational_unit_descendant_organizational_units.all](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/organizations_organizational_unit_descendant_organizational_units) | data source |
@@ -70,7 +73,7 @@ No modules.
 
 | Name | Description |
 | ---- | ----------- |
-| <a name="output_install_stack_id"></a> [install\_stack\_id](#output\_install\_stack\_id) | Id of the install CloudFormation stack. |
+| <a name="output_install_stack_id"></a> [install\_stack\_id](#output\_install\_stack\_id) | Id of the install CloudFormation stack. Known once the organization is connected; pass it to wait\_for of log-source and eks-audit-logs. |
 | <a name="output_organization_id"></a> [organization\_id](#output\_organization\_id) | Stream Security organization id. |
 | <a name="output_role_name"></a> [role\_name](#output\_role\_name) | Name of the Stream Security IAM role. |
 | <a name="output_scanned_account_count"></a> [scanned\_account\_count](#output\_scanned\_account\_count) | Number of accounts Stream scans. |

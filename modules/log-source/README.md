@@ -3,7 +3,9 @@
 Connects S3 buckets of logs (CloudTrail, VPC flow, DNS, ALB, WAF, EKS audit from Firehose) to Stream Security. Each bucket in `bucket_names` becomes one log source with its own stack.
 
 - Run it with credentials of the buckets' account. All buckets in the list get the same settings. For other settings or another account, add another module block.
-- The buckets must exist before the plan. In the same apply as the account onboarding, add `depends_on` on the module call; then Stream does not find the KMS key at plan, so set `kms_key_arn` for a customer managed key.
+- The buckets must exist before the plan, and their names must be known at plan. Removing a name removes that bucket's source and stack.
+- In the same apply as the onboarding, set `wait_for` (for example `module.org.install_stack_id`), not `depends_on`: `depends_on` replaces every source on any change of the onboarding module. On that first apply Stream does not find the KMS key at plan, so set `kms_key_arn` for a customer managed key.
+- Do not change or delete the stacks outside Terraform. If one was deleted, run `terraform apply -replace` on its `streamsec_aws_stack_token`.
 - The stack turns on the bucket's EventBridge notifications. If you manage `aws_s3_bucket_notification`, set `eventbridge = true` there.
 - Do not use `create_before_destroy`: Stream refuses a second source for the same bucket.
 
@@ -26,6 +28,7 @@ module "logs" {
   source       = "streamsec-terraform/aws-account/streamsec//modules/log-source"
   bucket_names = ["org-cloudtrail-logs", "vpc-flow-logs", "alb-logs"]
   providers    = { aws = aws.log_archive }
+  wait_for     = module.org.install_stack_id # only when the onboarding is in the same root
 }
 ```
 
@@ -57,6 +60,7 @@ No modules.
 | [aws_kms_grant.collector](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/kms_grant) | resource |
 | [streamsec_aws_log_source.this](https://registry.terraform.io/providers/streamsec-terraform/streamsec/latest/docs/resources/aws_log_source) | resource |
 | [streamsec_aws_log_source_install_ack.this](https://registry.terraform.io/providers/streamsec-terraform/streamsec/latest/docs/resources/aws_log_source_install_ack) | resource |
+| [streamsec_aws_stack_token.this](https://registry.terraform.io/providers/streamsec-terraform/streamsec/latest/docs/resources/aws_stack_token) | resource |
 | [aws_caller_identity.current](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/caller_identity) | data source |
 | [aws_lambda_function.collector](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/lambda_function) | data source |
 | [aws_s3_bucket.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/s3_bucket) | data source |
@@ -76,6 +80,7 @@ No modules.
 | <a name="input_retry_token"></a> [retry\_token](#input\_retry\_token) | Change it to deploy the newest stack template. | `string` | `null` | no |
 | <a name="input_stack_timeout_minutes"></a> [stack\_timeout\_minutes](#input\_stack\_timeout\_minutes) | Minutes to wait for the stack and for Stream to read it. | `number` | `30` | no |
 | <a name="input_topic_arn"></a> [topic\_arn](#input\_topic\_arn) | SNS topic ARN, for sns and controltower only. | `string` | `null` | no |
+| <a name="input_wait_for"></a> [wait\_for](#input\_wait\_for) | A value known only after the account or organization is connected to Stream, and the same after that (for example module.<organization>.install\_stack\_id). Use it instead of depends\_on, which would replace the source on any change of that module. | `string` | `null` | no |
 
 ## Outputs
 

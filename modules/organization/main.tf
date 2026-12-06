@@ -85,23 +85,35 @@ resource "streamsec_aws_organization" "this" {
   }
 }
 
-resource "aws_cloudformation_stack" "access" {
-  name         = "StreamSecurity-${streamsec_aws_organization.this.suffix}"
-  template_url = "https://${streamsec_aws_organization.this.cft_bucket_name}.s3.amazonaws.com/aws-org-access-latest.yaml"
-  capabilities = ["CAPABILITY_NAMED_IAM", "CAPABILITY_IAM"]
-  tags         = var.tags
-
-  parameters = {
+locals {
+  access_stack_name = "StreamSecurity-${streamsec_aws_organization.this.suffix}"
+  access_template   = "https://${streamsec_aws_organization.this.cft_bucket_name}.s3.amazonaws.com/aws-org-access-latest.yaml"
+  # Access stack parameters except the NoEcho CollectionToken.
+  access_inputs = {
     ExternalId           = streamsec_aws_organization.this.external_id
     StreamAccountId      = streamsec_aws_organization.this.stream_account_id
     Suffix               = streamsec_aws_organization.this.suffix
     ManagementCollector  = var.management_collector ? "true" : "false"
-    CollectionToken      = streamsec_aws_organization.this.collection_token
     StreamApiUrl         = streamsec_aws_organization.this.stream_api_url
     ArtifactBucketPrefix = streamsec_aws_organization.this.artifact_bucket_prefix
     CFTBucketName        = streamsec_aws_organization.this.cft_bucket_name
     RetryToken           = var.retry_token
   }
+}
+
+# The token as the stack needs it: real on create or change, **** otherwise (see the resource docs).
+resource "streamsec_aws_stack_token" "access" {
+  value    = streamsec_aws_organization.this.collection_token
+  triggers = merge(local.access_inputs, { name = local.access_stack_name, template_url = local.access_template, tags = jsonencode(var.tags) })
+}
+
+resource "aws_cloudformation_stack" "access" {
+  name         = local.access_stack_name
+  template_url = local.access_template
+  capabilities = ["CAPABILITY_NAMED_IAM", "CAPABILITY_IAM"]
+  tags         = var.tags
+
+  parameters = merge(local.access_inputs, { CollectionToken = streamsec_aws_stack_token.access.parameter })
 
   timeouts {
     create = "${var.stack_timeout_minutes}m"
@@ -127,17 +139,14 @@ locals {
   realtime_regions           = join(",", streamsec_aws_organization_connect.this.effective_realtime_regions)
 }
 
-resource "aws_cloudformation_stack" "install" {
-  name         = "StreamSecurity-${streamsec_aws_organization.this.suffix}-Install"
-  template_url = "https://${streamsec_aws_organization.this.cft_bucket_name}.s3.amazonaws.com/aws-org-install-latest.yaml"
-  capabilities = ["CAPABILITY_NAMED_IAM", "CAPABILITY_IAM"]
-  tags         = var.tags
-
-  parameters = {
+locals {
+  install_stack_name = "StreamSecurity-${streamsec_aws_organization.this.suffix}-Install"
+  install_template   = "https://${streamsec_aws_organization.this.cft_bucket_name}.s3.amazonaws.com/aws-org-install-latest.yaml"
+  # Install stack parameters except the NoEcho CollectionToken.
+  install_inputs = {
     ExternalId              = streamsec_aws_organization.this.external_id
     StreamAccountId         = streamsec_aws_organization.this.stream_account_id
     Suffix                  = streamsec_aws_organization.this.suffix
-    CollectionToken         = streamsec_aws_organization.this.collection_token
     StreamApiUrl            = streamsec_aws_organization.this.stream_api_url
     ArtifactBucketPrefix    = streamsec_aws_organization.this.artifact_bucket_prefix
     CFTBucketName           = streamsec_aws_organization.this.cft_bucket_name
@@ -146,6 +155,20 @@ resource "aws_cloudformation_stack" "install" {
     CollectorSkipAccountIds = local.collector_skip_account_ids
     RealtimeRegions         = local.realtime_regions
   }
+}
+
+resource "streamsec_aws_stack_token" "install" {
+  value    = streamsec_aws_organization.this.collection_token
+  triggers = merge(local.install_inputs, { name = local.install_stack_name, template_url = local.install_template, tags = jsonencode(var.tags) })
+}
+
+resource "aws_cloudformation_stack" "install" {
+  name         = local.install_stack_name
+  template_url = local.install_template
+  capabilities = ["CAPABILITY_NAMED_IAM", "CAPABILITY_IAM"]
+  tags         = var.tags
+
+  parameters = merge(local.install_inputs, { CollectionToken = streamsec_aws_stack_token.install.parameter })
 
   timeouts {
     create = "${var.stack_timeout_minutes}m"

@@ -3,9 +3,10 @@
 Sends EKS audit logs to Stream Security, for the account of the AWS credentials or for organizational units.
 
 - Without `organizational_units`: the account of the AWS credentials. The Stream Security account must exist before the plan.
-- With `organizational_units`: run it in the management account. Set `organization_id = module.<organization>.organization_id` and connect the organization first (or add `depends_on = [module.<organization>]`).
+- With `organizational_units`: run it in the management account. Set `organization_id = module.<organization>.organization_id` and `wait_for = module.<organization>.install_stack_id` (not `depends_on`, which replaces the source on any change of the organization module).
 - A change of `regions` replaces an organization source.
 - Do not use `create_before_destroy`: Stream refuses a second source for the same EKS account.
+- Do not change or delete the stacks outside Terraform. If one was deleted, run `terraform apply -replace` on its `streamsec_aws_stack_token`.
 
 <!-- BEGIN_TF_DOCS -->
 ## Requirements
@@ -34,6 +35,7 @@ No modules.
 | [aws_cloudformation_stack.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudformation_stack) | resource |
 | [streamsec_aws_log_source.this](https://registry.terraform.io/providers/streamsec-terraform/streamsec/latest/docs/resources/aws_log_source) | resource |
 | [streamsec_aws_log_source_install_ack.this](https://registry.terraform.io/providers/streamsec-terraform/streamsec/latest/docs/resources/aws_log_source_install_ack) | resource |
+| [streamsec_aws_stack_token.this](https://registry.terraform.io/providers/streamsec-terraform/streamsec/latest/docs/resources/aws_stack_token) | resource |
 | [aws_caller_identity.current](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/caller_identity) | data source |
 | [aws_organizations_organization.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/organizations_organization) | data source |
 | [aws_organizations_organizational_unit_descendant_organizational_units.all](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/organizations_organizational_unit_descendant_organizational_units) | data source |
@@ -48,6 +50,7 @@ No modules.
 | <a name="input_regions"></a> [regions](#input\_regions) | Regions of the EKS clusters. A change replaces an organization source. | `list(string)` | n/a | yes |
 | <a name="input_retry_token"></a> [retry\_token](#input\_retry\_token) | Change it to deploy the newest template and re-run failed StackSet instances. | `string` | `null` | no |
 | <a name="input_stack_timeout_minutes"></a> [stack\_timeout\_minutes](#input\_stack\_timeout\_minutes) | Minutes to wait for the stack and for Stream to read it. | `number` | `30` | no |
+| <a name="input_wait_for"></a> [wait\_for](#input\_wait\_for) | A value known only after the account or organization is connected to Stream, and the same after that (for example module.<organization>.install\_stack\_id). Use it instead of depends\_on, which would replace the source on any change of that module. | `string` | `null` | no |
 
 ## Outputs
 

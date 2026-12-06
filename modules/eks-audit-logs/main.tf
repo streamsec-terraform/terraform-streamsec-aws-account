@@ -2,6 +2,8 @@ data "aws_caller_identity" "current" {}
 
 locals {
   org = length(var.organizational_units) > 0
+  # "" once var.wait_for is known; unknown until then, so the Stream lookups below wait for it.
+  wait = var.wait_for == null ? "" : substr(var.wait_for, 0, 0)
 }
 
 # Account mode: the caller may be a member account without Organizations permissions.
@@ -60,13 +62,13 @@ locals {
 
 data "streamsec_aws_account" "this" {
   count            = local.org ? 0 : 1
-  cloud_account_id = data.aws_caller_identity.current.account_id
+  cloud_account_id = "${data.aws_caller_identity.current.account_id}${local.wait}"
 }
 
 resource "streamsec_aws_log_source" "this" {
   kind            = local.org ? "eks_org" : "eks_account"
   account_id      = local.org ? null : data.streamsec_aws_account.this[0].id
-  organization_id = var.organization_id
+  organization_id = var.organization_id == null ? null : "${var.organization_id}${local.wait}"
   ou_ids          = local.org ? local.organizational_unit_ids : null
   regions         = local.regions
   retry_token     = var.retry_token
@@ -91,17 +93,32 @@ resource "streamsec_aws_log_source" "this" {
   }
 }
 
+locals {
+  # Stack parameters except the NoEcho CollectionToken.
+  stack_inputs = merge(
+    { for k, v in streamsec_aws_log_source.this.parameters : k => v if k != "CollectionToken" },
+    local.org ? {} : { Regions = join(",", local.regions) },
+    var.retry_token == null ? {} : { RetryToken = var.retry_token },
+  )
+}
+
+# The token as the stack needs it: real on create or change, **** otherwise (see the resource docs).
+resource "streamsec_aws_stack_token" "this" {
+  value = streamsec_aws_log_source.this.parameters["CollectionToken"]
+  triggers = merge(local.stack_inputs, {
+    name         = streamsec_aws_log_source.this.stack_name
+    region       = streamsec_aws_log_source.this.stack_region
+    template_url = streamsec_aws_log_source.this.template_url
+  })
+}
+
 resource "aws_cloudformation_stack" "this" {
   name         = streamsec_aws_log_source.this.stack_name
   region       = streamsec_aws_log_source.this.stack_region
   template_url = streamsec_aws_log_source.this.template_url
   capabilities = ["CAPABILITY_NAMED_IAM", "CAPABILITY_IAM"]
 
-  parameters = merge(
-    streamsec_aws_log_source.this.parameters,
-    local.org ? {} : { Regions = join(",", local.regions) },
-    var.retry_token == null ? {} : { RetryToken = var.retry_token },
-  )
+  parameters = merge(local.stack_inputs, { CollectionToken = streamsec_aws_stack_token.this.parameter })
 
   timeouts {
     create = "${var.stack_timeout_minutes}m"
