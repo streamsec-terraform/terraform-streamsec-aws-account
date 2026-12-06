@@ -101,19 +101,14 @@ locals {
   }
 }
 
-# The token as the stack needs it: real on create or change, **** otherwise (see the resource docs).
-resource "streamsec_aws_stack_token" "access" {
-  value    = streamsec_aws_organization.this.collection_token
-  triggers = merge(local.access_inputs, { name = local.access_stack_name, template_url = local.access_template, tags = jsonencode(var.tags) })
-}
-
 resource "aws_cloudformation_stack" "access" {
   name         = local.access_stack_name
   template_url = local.access_template
   capabilities = ["CAPABILITY_NAMED_IAM", "CAPABILITY_IAM"]
   tags         = var.tags
 
-  parameters = merge(local.access_inputs, { CollectionToken = streamsec_aws_stack_token.access.parameter })
+  # The real token always: AWS reads the hidden (NoEcho) token back as ****, so each plan shows an update that changes nothing.
+  parameters = merge(local.access_inputs, { CollectionToken = streamsec_aws_organization.this.collection_token })
 
   timeouts {
     create = "${var.stack_timeout_minutes}m"
@@ -157,18 +152,13 @@ locals {
   }
 }
 
-resource "streamsec_aws_stack_token" "install" {
-  value    = streamsec_aws_organization.this.collection_token
-  triggers = merge(local.install_inputs, { name = local.install_stack_name, template_url = local.install_template, tags = jsonencode(var.tags) })
-}
-
 resource "aws_cloudformation_stack" "install" {
   name         = local.install_stack_name
   template_url = local.install_template
   capabilities = ["CAPABILITY_NAMED_IAM", "CAPABILITY_IAM"]
   tags         = var.tags
 
-  parameters = merge(local.install_inputs, { CollectionToken = streamsec_aws_stack_token.install.parameter })
+  parameters = merge(local.install_inputs, { CollectionToken = streamsec_aws_organization.this.collection_token })
 
   timeouts {
     create = "${var.stack_timeout_minutes}m"

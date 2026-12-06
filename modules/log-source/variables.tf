@@ -100,7 +100,7 @@ variable "stack_timeout_minutes" {
 }
 
 variable "wait_for" {
-  description = "A value known only after the account or organization is connected to Stream, and the same after that (for example module.<organization>.install_stack_id). Use it instead of depends_on, which would replace the source on any change of that module."
+  description = "A value known only after the account or organization is connected to Stream, and the same after that (for example module.<organization>.ready_id). Use it instead of depends_on, which would replace the source on any change of that module."
   type        = string
   default     = null
 }

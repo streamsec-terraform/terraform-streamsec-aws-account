@@ -41,18 +41,6 @@ locals {
   ) }
 }
 
-# The token as the stack needs it: real on create or change, **** otherwise (see the resource docs).
-resource "streamsec_aws_stack_token" "this" {
-  for_each = local.buckets
-
-  value = streamsec_aws_log_source.this[each.key].parameters["CollectionToken"]
-  triggers = merge(local.stack_inputs[each.key], {
-    name         = streamsec_aws_log_source.this[each.key].stack_name
-    region       = streamsec_aws_log_source.this[each.key].stack_region
-    template_url = streamsec_aws_log_source.this[each.key].template_url
-  })
-}
-
 resource "aws_cloudformation_stack" "this" {
   for_each = local.buckets
 
@@ -61,8 +49,10 @@ resource "aws_cloudformation_stack" "this" {
   template_url = streamsec_aws_log_source.this[each.key].template_url
   capabilities = ["CAPABILITY_NAMED_IAM", "CAPABILITY_IAM"]
 
+  # The real token always: AWS reads the hidden (NoEcho) token back as ****, so each plan shows an
+  # update that changes nothing. Sending **** instead would replace the token (no UsePreviousValue).
   parameters = merge(local.stack_inputs[each.key], {
-    CollectionToken = streamsec_aws_stack_token.this[each.key].parameter
+    CollectionToken = streamsec_aws_log_source.this[each.key].parameters["CollectionToken"]
   })
 
   timeouts {
@@ -95,6 +85,12 @@ resource "aws_kms_grant" "collector" {
   grantee_principal = data.aws_lambda_function.collector[each.key].role
   operations        = ["Decrypt"]
   region            = each.value[3]
+
+  # The no-op stack update makes the collector role unknown at plan; the role changes only with a new stack.
+  lifecycle {
+    ignore_changes       = [grantee_principal]
+    replace_triggered_by = [aws_cloudformation_stack.this[each.key].id]
+  }
 }
 
 resource "streamsec_aws_log_source_install_ack" "this" {

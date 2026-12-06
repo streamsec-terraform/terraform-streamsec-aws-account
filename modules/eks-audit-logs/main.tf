@@ -102,23 +102,14 @@ locals {
   )
 }
 
-# The token as the stack needs it: real on create or change, **** otherwise (see the resource docs).
-resource "streamsec_aws_stack_token" "this" {
-  value = streamsec_aws_log_source.this.parameters["CollectionToken"]
-  triggers = merge(local.stack_inputs, {
-    name         = streamsec_aws_log_source.this.stack_name
-    region       = streamsec_aws_log_source.this.stack_region
-    template_url = streamsec_aws_log_source.this.template_url
-  })
-}
-
 resource "aws_cloudformation_stack" "this" {
   name         = streamsec_aws_log_source.this.stack_name
   region       = streamsec_aws_log_source.this.stack_region
   template_url = streamsec_aws_log_source.this.template_url
   capabilities = ["CAPABILITY_NAMED_IAM", "CAPABILITY_IAM"]
 
-  parameters = merge(local.stack_inputs, { CollectionToken = streamsec_aws_stack_token.this.parameter })
+  # The real token always (see modules/log-source): each plan shows an update that changes nothing.
+  parameters = merge(local.stack_inputs, { CollectionToken = streamsec_aws_log_source.this.parameters["CollectionToken"] })
 
   timeouts {
     create = "${var.stack_timeout_minutes}m"
