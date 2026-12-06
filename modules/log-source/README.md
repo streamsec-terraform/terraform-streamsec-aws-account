@@ -13,6 +13,23 @@ Connects one S3 bucket of logs (CloudTrail, VPC flow, DNS, ALB, WAF, EKS audit f
 | Customer managed key in the bucket's account | Found at plan. A KMS grant is created. |
 | Customer managed key in another account | The plan warns. Give the `kms_key_policy_statement` output to the key owner. |
 
+Several buckets of one account (for example a log-archive account): one module block with `for_each` and that account's AWS provider. Buckets in another account need another module block and provider.
+
+```hcl
+provider "aws" {
+  alias   = "log_archive"
+  region  = "us-east-1"
+  profile = "log-archive"
+}
+
+module "logs" {
+  source      = "streamsec-terraform/aws-account/streamsec//modules/log-source"
+  for_each    = toset(["cloudtrail-logs", "vpc-flow-logs", "alb-logs"])
+  bucket_name = each.value
+  providers   = { aws = aws.log_archive }
+}
+```
+
 <!-- BEGIN_TF_DOCS -->
 ## Requirements
 
