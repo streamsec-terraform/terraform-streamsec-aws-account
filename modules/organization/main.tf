@@ -108,6 +108,11 @@ resource "aws_cloudformation_stack" "access" {
     update = "${var.stack_timeout_minutes}m"
     delete = "${var.stack_timeout_minutes}m"
   }
+
+  # AWS returns the hidden (NoEcho) token as ****, which would show as a change in every plan.
+  lifecycle {
+    ignore_changes = [parameters["CollectionToken"]]
+  }
 }
 
 resource "streamsec_aws_organization_connect" "this" {
@@ -151,6 +156,11 @@ resource "aws_cloudformation_stack" "install" {
     create = "${var.stack_timeout_minutes}m"
     update = "${var.stack_timeout_minutes}m"
     delete = "${var.stack_timeout_minutes}m"
+  }
+
+  # AWS returns the hidden (NoEcho) token as ****, which would show as a change in every plan.
+  lifecycle {
+    ignore_changes = [parameters["CollectionToken"]]
   }
 }
 
