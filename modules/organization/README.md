@@ -7,6 +7,7 @@ Connects a whole AWS organization to Stream Security (posture scan and real-time
 - Real-time needs a logging organization trail.
 - It covers scan and real-time only. For identity (CloudTrail bucket) and other log buckets, use `modules/log-source`. For EKS audit, use `modules/eks-audit-logs`. For the rest, use the existing modules.
 - Account lists change scanning only. Roles and collectors go to every account in the OUs.
+- Keep the accounts of your log sources (log-source, eks-audit-logs) scanned. If an account list leaves one out, Stream removes it, and when it comes back it has a new Stream id, so its log sources are replaced.
 - Give top-level OUs only.
 - `exclude_account_tags` is read at each plan. A newly tagged account is excluded at the next apply (with `auto_onboard = true`, Stream can scan it until then). Big organizations plan slower (one tag call per account).
 - Any stack change also takes the newest `-latest` template. To take an update listed in `template_updates`, set `retry_token` to its value.
