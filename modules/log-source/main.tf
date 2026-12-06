@@ -49,11 +49,6 @@ resource "aws_cloudformation_stack" "this" {
     update = "${var.stack_timeout_minutes}m"
     delete = "${var.stack_timeout_minutes}m"
   }
-
-  # AWS returns the hidden (NoEcho) token as ****, which would show as a change in every plan.
-  lifecycle {
-    ignore_changes = [parameters["CollectionToken"]]
-  }
 }
 
 data "aws_lambda_function" "collector" {
