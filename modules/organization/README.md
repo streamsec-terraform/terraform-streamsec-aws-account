@@ -5,7 +5,7 @@ Connects a whole AWS organization to Stream Security (posture scan and real-time
 - Run it in the management account.
 - Trusted access for CloudFormation StackSets must be on in AWS Organizations.
 - Real-time needs a logging organization trail.
-- It covers scan and real-time only. For identity, flow logs, EKS audit, cost, response, PrivateLink and the volume scanner, use the existing modules.
+- It covers scan and real-time only. For identity (CloudTrail bucket) and other log buckets, use `modules/log-source`. For EKS audit, use `modules/eks-audit-logs`. For the rest, use the existing modules.
 - Account lists change scanning only. Roles and collectors go to every account in the OUs.
 - Give top-level OUs only.
 - `exclude_account_tags` is read at each plan. A newly tagged account is excluded at the next apply (with `auto_onboard = true`, Stream can scan it until then). Big organizations plan slower (one tag call per account).

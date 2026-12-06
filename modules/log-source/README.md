@@ -3,7 +3,7 @@
 Connects one S3 bucket of logs (CloudTrail, VPC flow, DNS, ALB, WAF, EKS audit from Firehose) to Stream Security.
 
 - Run it with credentials of the bucket's account.
-- The bucket and the Stream Security account must exist before the plan. Do not put `depends_on` on the module call.
+- The bucket must exist before the plan. In the same apply as the account onboarding, add `depends_on` on the module call; then Stream does not find the KMS key at plan, so set `kms_key_arn` for a customer managed key.
 - The stack turns on the bucket's EventBridge notifications. If you manage `aws_s3_bucket_notification`, set `eventbridge = true` there.
 - Do not use `create_before_destroy`: Stream refuses a second source for the same bucket.
 
