@@ -13,7 +13,7 @@ provider "streamsec" {
 module "log_source" {
   source = "../../modules/log-source"
 
-  bucket_name = "example-logs"
-  read        = "only"
-  folders     = ["AWSLogs/123456789012/CloudTrail", "AWSLogs/123456789012/vpcflowlogs/"]
+  bucket_names = ["example-logs", "example-flow-logs"]
+  read         = "only"
+  folders      = ["AWSLogs/123456789012/CloudTrail", "AWSLogs/123456789012/vpcflowlogs/"]
 }

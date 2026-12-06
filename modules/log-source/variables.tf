@@ -1,6 +1,16 @@
-variable "bucket_name" {
-  description = "S3 bucket of logs, in the account of the AWS credentials."
-  type        = string
+variable "bucket_names" {
+  description = "S3 buckets of logs, in the account of the AWS credentials. Each bucket becomes one log source with the settings below."
+  type        = list(string)
+
+  validation {
+    condition     = length(var.bucket_names) > 0 && length(distinct(var.bucket_names)) == length(var.bucket_names)
+    error_message = "bucket_names must have at least one bucket and no duplicates."
+  }
+
+  validation {
+    condition     = alltrue([for b in var.bucket_names : can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", b))])
+    error_message = "Each bucket name must be a plain S3 bucket name (not an ARN or s3:// URL)."
+  }
 }
 
 variable "read" {
@@ -38,7 +48,7 @@ variable "folders" {
 }
 
 variable "kms_key_arn" {
-  description = "KMS key ARN of the bucket files. null = Stream finds it at plan."
+  description = "KMS key ARN of the files, for every bucket in bucket_names. null = Stream finds each bucket's key at plan."
   type        = string
   default     = null
 }

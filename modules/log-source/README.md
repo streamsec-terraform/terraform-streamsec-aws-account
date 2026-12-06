@@ -1,9 +1,9 @@
 # terraform-streamsec-aws-account/log-source
 
-Connects one S3 bucket of logs (CloudTrail, VPC flow, DNS, ALB, WAF, EKS audit from Firehose) to Stream Security.
+Connects S3 buckets of logs (CloudTrail, VPC flow, DNS, ALB, WAF, EKS audit from Firehose) to Stream Security. Each bucket in `bucket_names` becomes one log source with its own stack.
 
-- Run it with credentials of the bucket's account.
-- The bucket must exist before the plan. In the same apply as the account onboarding, add `depends_on` on the module call; then Stream does not find the KMS key at plan, so set `kms_key_arn` for a customer managed key.
+- Run it with credentials of the buckets' account. All buckets in the list get the same settings. For other settings or another account, add another module block.
+- The buckets must exist before the plan. In the same apply as the account onboarding, add `depends_on` on the module call; then Stream does not find the KMS key at plan, so set `kms_key_arn` for a customer managed key.
 - The stack turns on the bucket's EventBridge notifications. If you manage `aws_s3_bucket_notification`, set `eventbridge = true` there.
 - Do not use `create_before_destroy`: Stream refuses a second source for the same bucket.
 
@@ -11,9 +11,9 @@ Connects one S3 bucket of logs (CloudTrail, VPC flow, DNS, ALB, WAF, EKS audit f
 |---|---|
 | None, SSE-S3, or the AWS managed key | Nothing to do. |
 | Customer managed key in the bucket's account | Found at plan. A KMS grant is created. |
-| Customer managed key in another account | The plan warns. Give the `kms_key_policy_statement` output to the key owner. |
+| Customer managed key in another account | The plan warns. Give the bucket's entry in the `kms_key_policy_statements` output to the key owner. |
 
-Several buckets of one account (for example a log-archive account): one module block with `for_each` and that account's AWS provider. Buckets in another account need another module block and provider.
+Example: the buckets of a log-archive account.
 
 ```hcl
 provider "aws" {
@@ -23,10 +23,9 @@ provider "aws" {
 }
 
 module "logs" {
-  source      = "streamsec-terraform/aws-account/streamsec//modules/log-source"
-  for_each    = toset(["cloudtrail-logs", "vpc-flow-logs", "alb-logs"])
-  bucket_name = each.value
-  providers   = { aws = aws.log_archive }
+  source       = "streamsec-terraform/aws-account/streamsec//modules/log-source"
+  bucket_names = ["org-cloudtrail-logs", "vpc-flow-logs", "alb-logs"]
+  providers    = { aws = aws.log_archive }
 }
 ```
 
@@ -67,12 +66,12 @@ No modules.
 
 | Name | Description | Type | Default | Required |
 | ---- | ----------- | ---- | ------- | :------: |
-| <a name="input_bucket_name"></a> [bucket\_name](#input\_bucket\_name) | S3 bucket of logs, in the account of the AWS credentials. | `string` | n/a | yes |
+| <a name="input_bucket_names"></a> [bucket\_names](#input\_bucket\_names) | S3 buckets of logs, in the account of the AWS credentials. Each bucket becomes one log source with the settings below. | `list(string)` | n/a | yes |
 | <a name="input_delivery_mode"></a> [delivery\_mode](#input\_delivery\_mode) | How new files reach the collector: eventbridge, sqs, sns or controltower. | `string` | `"eventbridge"` | no |
 | <a name="input_eks_audit_files"></a> [eks\_audit\_files](#input\_eks\_audit\_files) | The bucket holds EKS audit logs from Firehose. | `bool` | `false` | no |
 | <a name="input_folders"></a> [folders](#input\_folders) | Folders for read = only (up to 10) or skip (up to 100). A missing trailing / is added. | `list(string)` | `[]` | no |
 | <a name="input_kms_grant"></a> [kms\_grant](#input\_kms\_grant) | Create a KMS grant for the collector role (key in this account only). | `bool` | `true` | no |
-| <a name="input_kms_key_arn"></a> [kms\_key\_arn](#input\_kms\_key\_arn) | KMS key ARN of the bucket files. null = Stream finds it at plan. | `string` | `null` | no |
+| <a name="input_kms_key_arn"></a> [kms\_key\_arn](#input\_kms\_key\_arn) | KMS key ARN of the files, for every bucket in bucket\_names. null = Stream finds each bucket's key at plan. | `string` | `null` | no |
 | <a name="input_read"></a> [read](#input\_read) | all = every file, only = only the folders, skip = every file except the folders. | `string` | `"all"` | no |
 | <a name="input_retry_token"></a> [retry\_token](#input\_retry\_token) | Change it to deploy the newest stack template. | `string` | `null` | no |
 | <a name="input_stack_timeout_minutes"></a> [stack\_timeout\_minutes](#input\_stack\_timeout\_minutes) | Minutes to wait for the stack and for Stream to read it. | `number` | `30` | no |
@@ -82,8 +81,8 @@ No modules.
 
 | Name | Description |
 | ---- | ----------- |
-| <a name="output_collector_role_arn"></a> [collector\_role\_arn](#output\_collector\_role\_arn) | ARN of the collector role. |
-| <a name="output_kms_key_policy_statement"></a> [kms\_key\_policy\_statement](#output\_kms\_key\_policy\_statement) | Key policy statement for a KMS key in another account. null without a key. |
-| <a name="output_log_source_id"></a> [log\_source\_id](#output\_log\_source\_id) | Stream Security log source id. |
-| <a name="output_stack_id"></a> [stack\_id](#output\_stack\_id) | Id of the CloudFormation stack. |
+| <a name="output_collector_role_arns"></a> [collector\_role\_arns](#output\_collector\_role\_arns) | ARN of the collector role, per bucket. |
+| <a name="output_kms_key_policy_statements"></a> [kms\_key\_policy\_statements](#output\_kms\_key\_policy\_statements) | Key policy statement for a KMS key in another account, per bucket that has a key. |
+| <a name="output_log_source_ids"></a> [log\_source\_ids](#output\_log\_source\_ids) | Stream Security log source id, per bucket. |
+| <a name="output_stack_ids"></a> [stack\_ids](#output\_stack\_ids) | Id of the CloudFormation stack, per bucket. |
 <!-- END_TF_DOCS -->

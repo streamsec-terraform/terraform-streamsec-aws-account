@@ -1,23 +1,27 @@
 data "aws_caller_identity" "current" {}
 
+locals {
+  buckets = toset(var.bucket_names)
+  # Same as Stream: a folder ends with /.
+  folders = [for f in var.folders : length(regexall("/$", f)) > 0 ? f : "${f}/"]
+}
+
 data "aws_s3_bucket" "this" {
-  bucket = var.bucket_name
+  for_each = local.buckets
+  bucket   = each.key
 }
 
 data "streamsec_aws_account" "this" {
   cloud_account_id = data.aws_caller_identity.current.account_id
 }
 
-locals {
-  # Same as Stream: a folder ends with /.
-  folders = [for f in var.folders : length(regexall("/$", f)) > 0 ? f : "${f}/"]
-}
-
 resource "streamsec_aws_log_source" "this" {
+  for_each = local.buckets
+
   kind            = "bucket"
   account_id      = data.streamsec_aws_account.this.id
-  bucket          = var.bucket_name
-  region          = data.aws_s3_bucket.this.bucket_region
+  bucket          = each.key
+  region          = data.aws_s3_bucket.this[each.key].bucket_region
   read            = var.read
   folders         = local.folders
   kms_key_arn     = var.kms_key_arn
@@ -28,12 +32,14 @@ resource "streamsec_aws_log_source" "this" {
 }
 
 resource "aws_cloudformation_stack" "this" {
-  name         = streamsec_aws_log_source.this.stack_name
-  region       = streamsec_aws_log_source.this.stack_region
-  template_url = streamsec_aws_log_source.this.template_url
+  for_each = local.buckets
+
+  name         = streamsec_aws_log_source.this[each.key].stack_name
+  region       = streamsec_aws_log_source.this[each.key].stack_region
+  template_url = streamsec_aws_log_source.this[each.key].template_url
   capabilities = ["CAPABILITY_NAMED_IAM", "CAPABILITY_IAM"]
 
-  parameters = merge(streamsec_aws_log_source.this.parameters, {
+  parameters = merge(streamsec_aws_log_source.this[each.key].parameters, {
     Read    = var.read
     Folders = join(",", local.folders)
   })
@@ -51,33 +57,39 @@ resource "aws_cloudformation_stack" "this" {
 }
 
 data "aws_lambda_function" "collector" {
-  function_name = aws_cloudformation_stack.this.outputs["Collector"]
-  region        = streamsec_aws_log_source.this.stack_region
+  for_each      = local.buckets
+  function_name = aws_cloudformation_stack.this[each.key].outputs["Collector"]
+  region        = streamsec_aws_log_source.this[each.key].stack_region
 }
 
 locals {
-  kms_key_arn        = streamsec_aws_log_source.this.kms_key_arn
-  kms_key_parts      = local.kms_key_arn == null ? [] : split(":", local.kms_key_arn)
-  kms_key_in_account = try(local.kms_key_parts[4], "") == data.aws_caller_identity.current.account_id
+  kms_keys = { for b in local.buckets : b => streamsec_aws_log_source.this[b].kms_key_arn }
+  # Buckets whose key is in this account: Terraform can grant the collector access.
+  kms_grants = {
+    for b, key in local.kms_keys : b => split(":", key)
+    if var.kms_grant && key != null && try(split(":", key)[4], "") == data.aws_caller_identity.current.account_id
+  }
 }
 
 resource "aws_kms_grant" "collector" {
-  count = var.kms_grant && local.kms_key_arn != null && local.kms_key_in_account ? 1 : 0
+  for_each = local.kms_grants
 
-  name              = "streamsec-${streamsec_aws_log_source.this.id}"
-  key_id            = local.kms_key_arn
-  grantee_principal = data.aws_lambda_function.collector.role
+  name              = "streamsec-${streamsec_aws_log_source.this[each.key].id}"
+  key_id            = local.kms_keys[each.key]
+  grantee_principal = data.aws_lambda_function.collector[each.key].role
   operations        = ["Decrypt"]
-  region            = local.kms_key_parts[3]
+  region            = each.value[3]
 }
 
 resource "streamsec_aws_log_source_install_ack" "this" {
-  log_source_id   = streamsec_aws_log_source.this.id
+  for_each = local.buckets
+
+  log_source_id   = streamsec_aws_log_source.this[each.key].id
   timeout_minutes = var.stack_timeout_minutes
 
   triggers = {
-    stack_id     = aws_cloudformation_stack.this.id
-    template_url = streamsec_aws_log_source.this.template_url
+    stack_id     = aws_cloudformation_stack.this[each.key].id
+    template_url = streamsec_aws_log_source.this[each.key].template_url
     read         = var.read
     folders      = join(",", local.folders)
   }
