@@ -23,13 +23,15 @@ data "streamsec_aws_account" "this" {
 resource "streamsec_aws_log_source" "this" {
   for_each = local.buckets
 
-  kind            = "bucket"
-  account_id      = data.streamsec_aws_account.this.id
-  bucket          = each.key
-  region          = data.aws_s3_bucket.this[each.key].bucket_region
-  read            = var.read
-  folders         = local.folders
-  kms_key_arn     = var.kms_key_arn
+  kind        = "bucket"
+  account_id  = data.streamsec_aws_account.this.id
+  bucket      = each.key
+  region      = data.aws_s3_bucket.this[each.key].bucket_region
+  read        = var.read
+  folders     = local.folders
+  kms_key_arn = var.kms_key_arn
+  # With wait_for the account can be unknown at the first plan; a key found at apply would break the plan.
+  find_kms_key    = var.wait_for == null
   delivery_mode   = var.delivery_mode
   topic_arn       = var.topic_arn
   eks_audit_files = var.eks_audit_files
