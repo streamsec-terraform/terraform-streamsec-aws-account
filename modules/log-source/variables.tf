@@ -104,3 +104,9 @@ variable "wait_for" {
   type        = string
   default     = null
 }
+
+variable "bucket_region" {
+  description = "Region of the buckets when it is not the AWS provider's region. All buckets in bucket_names must be in it."
+  type        = string
+  default     = null
+}

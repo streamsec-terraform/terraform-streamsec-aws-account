@@ -63,6 +63,8 @@ locals {
 data "streamsec_aws_account" "this" {
   count            = local.org ? 0 : 1
   cloud_account_id = "${data.aws_caller_identity.current.account_id}${local.wait}"
+  # An organization onboarding adds member accounts a few minutes after its install.
+  wait_minutes = var.wait_for == null ? 0 : var.stack_timeout_minutes
 }
 
 resource "streamsec_aws_log_source" "this" {

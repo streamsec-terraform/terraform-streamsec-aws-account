@@ -5,7 +5,7 @@ Connects S3 buckets of logs (CloudTrail, VPC flow, DNS, ALB, WAF, EKS audit from
 - Run it with credentials of the buckets' account. All buckets in the list get the same settings. For other settings or another account, add another module block.
 - The buckets must exist before the plan, and their names must be known at plan. Removing a name removes that bucket's source and stack.
 - In the same apply as the onboarding, set `wait_for` (for example `module.org.ready_id`), not `depends_on`: `depends_on` replaces every source on any change of the onboarding module. On that first apply Stream does not find the KMS key at plan, so set `kms_key_arn` for a customer managed key.
-- Each plan shows an in-place update of the Stream stacks: AWS returns the hidden collection token as `****`, so Terraform always sends the real one. The apply changes nothing.
+- Each plan shows an in-place update of the Stream stacks: AWS returns the hidden collection token as `****`, so Terraform always sends the real one. The apply changes nothing. For the same reason, `collector_role_arns` and `kms_key_policy_statements` show as known after apply.
 - The stack turns on the bucket's EventBridge notifications. If you manage `aws_s3_bucket_notification`, set `eventbridge = true` there.
 - Do not use `create_before_destroy`: Stream refuses a second source for the same bucket.
 
@@ -70,6 +70,7 @@ No modules.
 | Name | Description | Type | Default | Required |
 | ---- | ----------- | ---- | ------- | :------: |
 | <a name="input_bucket_names"></a> [bucket\_names](#input\_bucket\_names) | S3 buckets of logs, in the account of the AWS credentials. Each bucket becomes one log source with the settings below. | `list(string)` | n/a | yes |
+| <a name="input_bucket_region"></a> [bucket\_region](#input\_bucket\_region) | Region of the buckets when it is not the AWS provider's region. All buckets in bucket\_names must be in it. | `string` | `null` | no |
 | <a name="input_delivery_mode"></a> [delivery\_mode](#input\_delivery\_mode) | How new files reach the collector: eventbridge, sqs, sns or controltower. | `string` | `"eventbridge"` | no |
 | <a name="input_eks_audit_files"></a> [eks\_audit\_files](#input\_eks\_audit\_files) | The bucket holds EKS audit logs from Firehose. | `bool` | `false` | no |
 | <a name="input_folders"></a> [folders](#input\_folders) | Folders for read = only (up to 10) or skip (up to 100). A missing trailing / is added. | `list(string)` | `[]` | no |

@@ -14,7 +14,7 @@ Connects a whole AWS organization to Stream Security (posture scan and real-time
 - A `retry_token` change updates both stacks (access and install).
 - `realtime_regions = null` keeps what Stream found, which can mean real-time off.
 - If the install stack create runs past `stack_timeout_minutes`, run `terraform untaint` on `aws_cloudformation_stack.install` instead of letting the next apply replace it.
-- Each plan shows an in-place update of the Stream stacks: AWS returns the hidden collection token as `****`, so Terraform always sends the real one. The apply changes nothing.
+- Each plan shows an in-place update of the Stream stacks: AWS returns the hidden collection token as `****`, so Terraform always sends the real one. Because of this, every apply also takes the newest `-latest` template, if Stream published one.
 
 <!-- BEGIN_TF_DOCS -->
 ## Requirements

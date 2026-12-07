@@ -11,10 +11,13 @@ locals {
 data "aws_s3_bucket" "this" {
   for_each = local.buckets
   bucket   = each.key
+  region   = var.bucket_region
 }
 
 data "streamsec_aws_account" "this" {
   cloud_account_id = "${data.aws_caller_identity.current.account_id}${local.wait}"
+  # An organization onboarding adds member accounts a few minutes after its install.
+  wait_minutes = var.wait_for == null ? 0 : var.stack_timeout_minutes
 }
 
 resource "streamsec_aws_log_source" "this" {
@@ -45,7 +48,7 @@ resource "aws_cloudformation_stack" "this" {
   for_each = local.buckets
 
   name         = streamsec_aws_log_source.this[each.key].stack_name
-  region       = streamsec_aws_log_source.this[each.key].stack_region
+  region       = data.aws_s3_bucket.this[each.key].bucket_region # the stack region; known at plan
   template_url = streamsec_aws_log_source.this[each.key].template_url
   capabilities = ["CAPABILITY_NAMED_IAM", "CAPABILITY_IAM"]
 
@@ -65,7 +68,7 @@ resource "aws_cloudformation_stack" "this" {
 data "aws_lambda_function" "collector" {
   for_each      = local.buckets
   function_name = aws_cloudformation_stack.this[each.key].outputs["Collector"]
-  region        = streamsec_aws_log_source.this[each.key].stack_region
+  region        = data.aws_s3_bucket.this[each.key].bucket_region
 }
 
 locals {
@@ -86,10 +89,11 @@ resource "aws_kms_grant" "collector" {
   operations        = ["Decrypt"]
   region            = each.value[3]
 
-  # The no-op stack update makes the collector role unknown at plan; the role changes only with a new stack.
+  # The no-op stack update makes the collector role unknown at plan. The role can change only with a new
+  # stack or a new template (retry_token), so the grant is made again then.
   lifecycle {
     ignore_changes       = [grantee_principal]
-    replace_triggered_by = [aws_cloudformation_stack.this[each.key].id]
+    replace_triggered_by = [aws_cloudformation_stack.this[each.key].id, streamsec_aws_log_source.this[each.key].template_url]
   }
 }
 

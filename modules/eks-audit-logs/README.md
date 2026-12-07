@@ -5,6 +5,7 @@ Sends EKS audit logs to Stream Security, for the account of the AWS credentials 
 - Without `organizational_units`: the account of the AWS credentials. The Stream Security account must exist before the plan.
 - With `organizational_units`: run it in the management account. Set `organization_id = module.<organization>.organization_id` and `wait_for = module.<organization>.ready_id` (not `depends_on`, which replaces the source on any change of the organization module).
 - A change of `regions` replaces an organization source.
+- Run it with the AWS provider in the Stream stack region of the account or organization (default `us-east-1`); Stream gives that region only at apply.
 - Do not use `create_before_destroy`: Stream refuses a second source for the same EKS account.
 - Each plan shows an in-place update of the Stream stacks: AWS returns the hidden collection token as `****`, so Terraform always sends the real one. The apply changes nothing.
 
