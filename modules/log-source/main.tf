@@ -91,7 +91,7 @@ resource "aws_kms_grant" "collector" {
   key_id            = local.kms_keys[each.key]
   grantee_principal = data.aws_lambda_function.collector[each.key].role
   operations        = ["Decrypt"]
-  region            = split(":", local.kms_keys[each.key])[3]
+  region            = data.aws_s3_bucket.this[each.key].bucket_region # an S3 key is in the bucket region; known at plan
 
   # The no-op stack update makes the collector role unknown at plan. The role can change only with a new
   # stack or a new template (retry_token), so the grant is made again then.
