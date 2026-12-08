@@ -75,6 +75,7 @@ No modules.
 | <a name="input_eks_audit_files"></a> [eks\_audit\_files](#input\_eks\_audit\_files) | The bucket holds EKS audit logs from Firehose. | `bool` | `false` | no |
 | <a name="input_folders"></a> [folders](#input\_folders) | Folders for read = only (up to 10) or skip (up to 100). A missing trailing / is added. | `list(string)` | `[]` | no |
 | <a name="input_kms_grant"></a> [kms\_grant](#input\_kms\_grant) | Create a KMS grant for the collector role (key in this account only). | `bool` | `true` | no |
+| <a name="input_kms_key_account_id"></a> [kms\_key\_account\_id](#input\_kms\_key\_account\_id) | Account of kms\_key\_arn, when the ARN is known only at apply (for example a key made in the same apply). The KMS grant is then decided from it, not from the ARN. | `string` | `null` | no |
 | <a name="input_kms_key_arn"></a> [kms\_key\_arn](#input\_kms\_key\_arn) | KMS key ARN of the files, for every bucket in bucket\_names. null = Stream finds each bucket's key at plan. | `string` | `null` | no |
 | <a name="input_read"></a> [read](#input\_read) | all = every file, only = only the folders, skip = every file except the folders. | `string` | `"all"` | no |
 | <a name="input_retry_token"></a> [retry\_token](#input\_retry\_token) | Change it to deploy the newest stack template. | `string` | `null` | no |

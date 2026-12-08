@@ -75,11 +75,13 @@ data "aws_lambda_function" "collector" {
 
 locals {
   kms_keys = { for b in local.buckets : b => streamsec_aws_log_source.this[b].kms_key_arn }
-  # Buckets whose key is in this account: Terraform can grant the collector access.
-  kms_grants = {
-    for b, key in local.kms_keys : b => split(":", key)
-    if var.kms_grant && key != null && try(split(":", key)[4], "") == data.aws_caller_identity.current.account_id
-  }
+  # Buckets whose key is in this account: Terraform can grant the collector access. With kms_key_account_id
+  # the decision does not read the ARN, which can be known only at apply (a key made in the same apply).
+  kms_grants = toset([
+    for b, key in local.kms_keys : b
+    if var.kms_grant && (var.kms_key_account_id != null ? var.kms_key_account_id == data.aws_caller_identity.current.account_id :
+    key != null && try(split(":", key)[4], "") == data.aws_caller_identity.current.account_id)
+  ])
 }
 
 resource "aws_kms_grant" "collector" {
@@ -89,7 +91,7 @@ resource "aws_kms_grant" "collector" {
   key_id            = local.kms_keys[each.key]
   grantee_principal = data.aws_lambda_function.collector[each.key].role
   operations        = ["Decrypt"]
-  region            = each.value[3]
+  region            = split(":", local.kms_keys[each.key])[3]
 
   # The no-op stack update makes the collector role unknown at plan. The role can change only with a new
   # stack or a new template (retry_token), so the grant is made again then.

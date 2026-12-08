@@ -110,3 +110,9 @@ variable "bucket_region" {
   type        = string
   default     = null
 }
+
+variable "kms_key_account_id" {
+  description = "Account of kms_key_arn, when the ARN is known only at apply (for example a key made in the same apply). The KMS grant is then decided from it, not from the ARN."
+  type        = string
+  default     = null
+}
