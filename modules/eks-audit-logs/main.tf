@@ -128,5 +128,6 @@ resource "streamsec_aws_log_source_install_ack" "this" {
     stack_id     = aws_cloudformation_stack.this.id
     template_url = streamsec_aws_log_source.this.template_url
     regions      = join(",", local.regions)
+    retry_token  = var.retry_token == null ? "" : var.retry_token
   }
 }

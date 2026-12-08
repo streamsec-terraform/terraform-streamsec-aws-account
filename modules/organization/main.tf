@@ -168,8 +168,10 @@ resource "aws_cloudformation_stack" "install" {
 }
 
 resource "streamsec_aws_organization_install_ack" "this" {
-  organization_id         = streamsec_aws_organization.this.id
-  install_stack_id        = aws_cloudformation_stack.install.id
-  install_parameters_hash = sha256(jsonencode([local.folders, local.collector_skip_account_ids, local.realtime_regions, var.retry_token]))
-  timeout_minutes         = var.stack_timeout_minutes
+  organization_id  = streamsec_aws_organization.this.id
+  install_stack_id = aws_cloudformation_stack.install.id
+  # Stack inputs and the account selection: a change of either makes Stream sync and the counts refresh.
+  install_parameters_hash = sha256(jsonencode([local.folders, local.collector_skip_account_ids, local.realtime_regions, var.retry_token,
+  var.included_account_ids, local.excluded_account_ids, var.auto_onboard]))
+  timeout_minutes = var.stack_timeout_minutes
 }
