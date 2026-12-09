@@ -45,6 +45,16 @@ variable "folders" {
     ])
     error_message = "A folder, with its trailing /, must have at most 1024 characters, and no control characters."
   }
+
+  validation {
+    # The stack parameter Folders (folders with their trailing /, joined by commas) has a 4096-byte limit.
+    # Bytes from the base64 length: 3 per 4 characters, less the padding.
+    condition = (
+      length(base64encode(join(",", [for f in var.folders : length(regexall("/$", f)) > 0 ? f : "${f}/"]))) / 4 * 3
+      -length(regexall("=", base64encode(join(",", [for f in var.folders : length(regexall("/$", f)) > 0 ? f : "${f}/"]))))
+    ) <= 4096
+    error_message = "All folders together, with their trailing / and a comma between them, must have at most 4096 bytes."
+  }
 }
 
 variable "kms_key_arn" {

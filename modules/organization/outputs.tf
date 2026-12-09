@@ -25,5 +25,6 @@ output "template_updates" {
 
 output "ready_id" {
   description = "Known when Stream has finished the first install, then the same. Pass it to wait_for of log-source and eks-audit-logs."
-  value       = streamsec_aws_organization_install_ack.this.id
+  # The prefix tells Terraform that the value is not null before it is known, so wait_for == null is known at plan.
+  value = "ready-${streamsec_aws_organization_install_ack.this.id}"
 }
