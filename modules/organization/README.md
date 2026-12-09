@@ -55,11 +55,11 @@ No modules.
 
 | Name | Description | Type | Default | Required |
 | ---- | ----------- | ---- | ------- | :------: |
-| <a name="input_auto_onboard"></a> [auto\_onboard](#input\_auto\_onboard) | Scan new accounts in the connected OUs automatically. | `bool` | `true` | no |
+| <a name="input_auto_onboard"></a> [auto\_onboard](#input\_auto\_onboard) | Scan new accounts in the connected OUs automatically. Not with included\_account\_ids, which is exact. | `bool` | `true` | no |
 | <a name="input_display_name"></a> [display\_name](#input\_display\_name) | Name of the organization in Stream Security. Default: the AWS organization id. A later change is refused. | `string` | `null` | no |
 | <a name="input_exclude_account_tags"></a> [exclude\_account\_tags](#input\_exclude\_account\_tags) | Accounts that have every key/value of this map are not scanned. Read at each plan. | `map(string)` | `{}` | no |
 | <a name="input_excluded_account_ids"></a> [excluded\_account\_ids](#input\_excluded\_account\_ids) | Account ids Stream does not scan. | `list(string)` | `[]` | no |
-| <a name="input_included_account_ids"></a> [included\_account\_ids](#input\_included\_account\_ids) | Scan only these account ids. Not allowed together with excluded\_account\_ids or exclude\_account\_tags. | `list(string)` | `[]` | no |
+| <a name="input_included_account_ids"></a> [included\_account\_ids](#input\_included\_account\_ids) | Scan only these account ids; accounts that join later are not scanned. Not allowed together with excluded\_account\_ids or exclude\_account\_tags. | `list(string)` | `[]` | no |
 | <a name="input_management_collector"></a> [management\_collector](#input\_management\_collector) | Also deploy the collectors in the management account. A later change is refused. | `bool` | `false` | no |
 | <a name="input_organizational_units"></a> [organizational\_units](#input\_organizational\_units) | Organizational units to connect. Each entry is an OU name, an OU id (ou-...), or the root (Root or r-...). Give top-level OUs only. | `list(string)` | n/a | yes |
 | <a name="input_realtime_regions"></a> [realtime\_regions](#input\_realtime\_regions) | Regions for real-time events. null = what Stream found, which can mean real-time off. [] = real-time off. A non-empty list must contain us-east-1. | `list(string)` | `null` | no |

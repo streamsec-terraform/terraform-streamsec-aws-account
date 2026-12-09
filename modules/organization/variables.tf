@@ -43,13 +43,13 @@ variable "management_collector" {
 }
 
 variable "auto_onboard" {
-  description = "Scan new accounts in the connected OUs automatically."
+  description = "Scan new accounts in the connected OUs automatically. Not with included_account_ids, which is exact."
   type        = bool
   default     = true
 }
 
 variable "included_account_ids" {
-  description = "Scan only these account ids. Not allowed together with excluded_account_ids or exclude_account_tags."
+  description = "Scan only these account ids; accounts that join later are not scanned. Not allowed together with excluded_account_ids or exclude_account_tags."
   type        = list(string)
   default     = []
 }
