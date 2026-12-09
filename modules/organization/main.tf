@@ -121,7 +121,7 @@ resource "streamsec_aws_organization_connect" "this" {
   organization_id         = streamsec_aws_organization.this.id
   organizational_unit_ids = local.organizational_unit_ids
   realtime_regions        = var.realtime_regions
-  auto_onboard            = var.auto_onboard
+  auto_onboard            = length(var.included_account_ids) > 0 ? false : var.auto_onboard # the list is exact
   included_account_ids    = var.included_account_ids
   excluded_account_ids    = local.excluded_account_ids
 
