@@ -1,6 +1,12 @@
 # StreamSec - AWS Account Integration using Terraform
 Terraform module for AWS tenant
 
+To connect a whole AWS organization, use [`modules/organization`](modules/organization).
+
+To connect an S3 bucket of logs, use [`modules/log-source`](modules/log-source).
+
+To send EKS audit logs, use [`modules/eks-audit-logs`](modules/eks-audit-logs).
+
 <!-- BEGIN_TF_DOCS -->
 ## Requirements
 
