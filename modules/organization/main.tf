@@ -174,4 +174,8 @@ resource "streamsec_aws_organization_install_ack" "this" {
   install_parameters_hash = sha256(jsonencode([local.folders, local.collector_skip_account_ids, local.realtime_regions, var.retry_token,
   var.included_account_ids, local.excluded_account_ids, var.auto_onboard]))
   timeout_minutes = var.stack_timeout_minutes
+  # Sent again after the pending change: Stream selects every account an added OU brings.
+  auto_onboard         = streamsec_aws_organization_connect.this.auto_onboard
+  included_account_ids = streamsec_aws_organization_connect.this.included_account_ids
+  excluded_account_ids = streamsec_aws_organization_connect.this.excluded_account_ids
 }
