@@ -1,4 +1,4 @@
-# One root: the organization, the log buckets in the log archive account, and EKS audit logs.
+# The organization, its log sources and its EKS audit logs, in one root.
 # Before the first apply, turn on StackSets trusted access in the management account:
 #   aws cloudformation activate-organizations-access
 
