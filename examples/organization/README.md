@@ -1,6 +1,6 @@
 # Organization example
 
-Onboards an AWS organization in one root: the organization (OUs `Production` and `Staging`), its log sources (the log archive account's buckets, in two regions), and its EKS audit logs (two regions). Use the credentials of the management account, and a role in the log archive account. Before the first apply, run `aws cloudformation activate-organizations-access` in the management account. See each module's README for the rules.
+Onboards an AWS organization in one root: the organization (OUs `Production` and `Staging`), its log sources (a list of buckets in one central log archive account), and its EKS audit logs. Use the credentials of the management account, and a role in the log archive account. Before the first apply, run `aws cloudformation activate-organizations-access` in the management account. For buckets in more than one account or region, see `examples/organization-multi-account`.
 
 <!-- BEGIN_TF_DOCS -->
 ## Requirements
@@ -19,10 +19,8 @@ No providers.
 
 | Name | Source | Version |
 | ---- | ------ | ------- |
-| <a name="module_cloudtrail_logs"></a> [cloudtrail\_logs](#module\_cloudtrail\_logs) | ../../modules/log-source | n/a |
 | <a name="module_eks_audit_logs"></a> [eks\_audit\_logs](#module\_eks\_audit\_logs) | ../../modules/eks-audit-logs | n/a |
-| <a name="module_network_logs_eu"></a> [network\_logs\_eu](#module\_network\_logs\_eu) | ../../modules/log-source | n/a |
-| <a name="module_network_logs_us"></a> [network\_logs\_us](#module\_network\_logs\_us) | ../../modules/log-source | n/a |
+| <a name="module_log_sources"></a> [log\_sources](#module\_log\_sources) | ../../modules/log-source | n/a |
 | <a name="module_organization"></a> [organization](#module\_organization) | ../../modules/organization | n/a |
 
 ## Resources
@@ -38,7 +36,6 @@ No inputs.
 | Name | Description |
 | ---- | ----------- |
 | <a name="output_eks_audit_log_source_id"></a> [eks\_audit\_log\_source\_id](#output\_eks\_audit\_log\_source\_id) | n/a |
-| <a name="output_kms_key_policy_statements"></a> [kms\_key\_policy\_statements](#output\_kms\_key\_policy\_statements) | Give an entry to the owner of a KMS key in another account. |
 | <a name="output_log_source_ids"></a> [log\_source\_ids](#output\_log\_source\_ids) | n/a |
 | <a name="output_organization_id"></a> [organization\_id](#output\_organization\_id) | n/a |
 | <a name="output_scanned_account_count"></a> [scanned\_account\_count](#output\_scanned\_account\_count) | n/a |

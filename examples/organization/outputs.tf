@@ -11,12 +11,7 @@ output "template_updates" {
 }
 
 output "log_source_ids" {
-  value = merge(module.cloudtrail_logs.log_source_ids, module.network_logs_us.log_source_ids, module.network_logs_eu.log_source_ids)
-}
-
-# Give an entry to the owner of a KMS key in another account.
-output "kms_key_policy_statements" {
-  value = merge(module.cloudtrail_logs.kms_key_policy_statements, module.network_logs_us.kms_key_policy_statements, module.network_logs_eu.kms_key_policy_statements)
+  value = module.log_sources.log_source_ids
 }
 
 output "eks_audit_log_source_id" {

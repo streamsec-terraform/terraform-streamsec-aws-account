@@ -1,7 +1,8 @@
 # Onboards an AWS organization to Stream Security, in one root:
 #   1. the organization: posture scan and real-time for every account in the OUs,
-#   2. its log sources: the central log buckets of the log archive account, in two regions,
-#   3. its EKS audit logs: the EKS clusters of every account in the OUs, in two regions.
+#   2. its log sources: the log buckets of one central log archive account, as a plain list,
+#   3. its EKS audit logs: the EKS clusters of every account in the OUs.
+# For buckets in more than one account or region, see examples/organization-multi-account.
 #
 # Before the first apply, turn on StackSets trusted access in the management account:
 #   aws cloudformation activate-organizations-access
@@ -11,7 +12,7 @@ provider "aws" {
   region = "us-east-1"
 }
 
-# The log archive account, which holds the log buckets.
+# The central log archive account, which holds the log buckets.
 provider "aws" {
   alias  = "log_archive"
   region = "us-east-1"
@@ -32,47 +33,18 @@ module "organization" {
   source = "../../modules/organization"
 
   organizational_units = ["Production", "Staging"]
-  realtime_regions     = ["us-east-1", "eu-west-1"]
-  regions_to_skip      = ["ap-south-1"]
-  excluded_account_ids = ["222222222222"] # not scanned (or included_account_ids: scan only these)
-  exclude_account_tags = { "streamsec-scan" = "false" }
+  realtime_regions     = ["us-east-1"]
 }
 
-# 2. Log sources of the organization. One module block per settings, account and region; each bucket becomes
-#    one log source. wait_for, not depends_on: depends_on replaces the sources on any change of the organization
-#    module. While wait_for is set, set kms_key_arn for buckets with a customer managed KMS key.
-
-# The organization CloudTrail bucket, encrypted with a customer managed key: read only the CloudTrail folder.
-module "cloudtrail_logs" {
+# 2. Log sources of the organization: list the buckets; each one becomes a log source.
+#    wait_for, not depends_on: depends_on replaces the sources on any change of the organization module.
+#    While wait_for is set, set kms_key_arn if the buckets use a customer managed KMS key.
+module "log_sources" {
   source = "../../modules/log-source"
 
-  bucket_names = ["org-cloudtrail-logs"]
-  read         = "only"
-  folders      = ["AWSLogs/o-xxxxxxxxxx/"]
-  kms_key_arn  = "arn:aws:kms:us-east-1:111111111111:key/00000000-0000-0000-0000-000000000000"
+  bucket_names = ["org-cloudtrail-logs", "vpc-flow-logs", "alb-logs", "aws-waf-logs"]
   providers    = { aws = aws.log_archive }
   wait_for     = module.organization.ready_id
-}
-
-# VPC flow logs and load balancer logs in us-east-1, without the test folder.
-module "network_logs_us" {
-  source = "../../modules/log-source"
-
-  bucket_names = ["vpc-flow-logs-us", "alb-logs-us"]
-  read         = "skip"
-  folders      = ["test/"]
-  providers    = { aws = aws.log_archive }
-  wait_for     = module.organization.ready_id
-}
-
-# VPC flow logs in eu-west-1: the same account, another region.
-module "network_logs_eu" {
-  source = "../../modules/log-source"
-
-  bucket_names  = ["vpc-flow-logs-eu"]
-  bucket_region = "eu-west-1"
-  providers     = { aws = aws.log_archive }
-  wait_for      = module.organization.ready_id
 }
 
 # 3. EKS audit logs of the organization.
@@ -81,6 +53,6 @@ module "eks_audit_logs" {
 
   organizational_units = ["Production", "Staging"]
   organization_id      = module.organization.organization_id
-  regions              = ["us-east-1", "eu-west-1"]
+  regions              = ["us-east-1"]
   wait_for             = module.organization.ready_id
 }
