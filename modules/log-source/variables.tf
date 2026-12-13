@@ -41,9 +41,11 @@ variable "folders" {
   validation {
     condition = alltrue([
       for f in var.folders :
-      length(f) + (length(regexall("/$", f)) > 0 ? 0 : 1) <= 1024 && length(regexall("[\\x00-\\x1f]", f)) == 0
+      # S3 keys have at most 1024 bytes (UTF-8): bytes from the base64 length, as below.
+      length(base64encode(f)) / 4 * 3 - length(regexall("=", base64encode(f))) + (length(regexall("/$", f)) > 0 ? 0 : 1) <= 1024
+      && length(regexall("[\\x00-\\x1f]", f)) == 0
     ])
-    error_message = "A folder, with its trailing /, must have at most 1024 characters, and no control characters."
+    error_message = "A folder, with its trailing /, must have at most 1024 bytes, and no control characters."
   }
 
   validation {
