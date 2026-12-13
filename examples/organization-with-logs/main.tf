@@ -23,6 +23,7 @@ provider "streamsec" {
   workspace_id = "xxxxxxxxxxxx"
 }
 
+# 1. The organization: posture scan and real-time for every account in the OUs.
 module "organization" {
   source = "../../modules/organization"
 
@@ -30,7 +31,9 @@ module "organization" {
   realtime_regions     = ["us-east-1", "eu-west-1"]
 }
 
-# wait_for, not depends_on: depends_on replaces the sources on any change of the organization module.
+# 2. Log sources of the organization: the central buckets (organization CloudTrail, flow logs) that the
+#    accounts of the OUs write to, in the log archive account. wait_for, not depends_on: depends_on replaces
+#    the sources on any change of the organization module.
 module "log_sources" {
   source = "../../modules/log-source"
 
@@ -39,6 +42,7 @@ module "log_sources" {
   wait_for     = module.organization.ready_id
 }
 
+# 3. EKS audit logs of the organization: one source for the EKS clusters of every account in the OUs.
 module "eks_audit_logs" {
   source = "../../modules/eks-audit-logs"
 
