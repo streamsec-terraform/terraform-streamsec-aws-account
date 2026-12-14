@@ -120,6 +120,11 @@ run "data_stores_are_off_by_default" {
   }
 
   assert {
+    condition     = streamsec_aws_volume_scanner_ack.this.scan_data_stores == null
+    error_message = "A default install's acknowledgement must send what it did before."
+  }
+
+  assert {
     condition = alltrue([
       for definition in [aws_ecs_task_definition.this, aws_ecs_task_definition.worker] :
       !contains([for e in jsondecode(definition.container_definitions)[0].environment : e.name], "COLLECTOR_SCAN_DATA_STORES")
@@ -133,6 +138,11 @@ run "data_stores_on" {
 
   variables {
     scan_data_stores = true
+  }
+
+  assert {
+    condition     = streamsec_aws_volume_scanner_ack.this.scan_data_stores == true
+    error_message = "The acknowledgement must tell Stream Security the data permissions are in place."
   }
 
   assert {

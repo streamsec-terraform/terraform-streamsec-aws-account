@@ -598,6 +598,8 @@ resource "streamsec_aws_volume_scanner_ack" "this" {
   account_id     = data.streamsec_aws_account.this.id
   region         = local.region
   module_version = local.module_version
+  # Null when off, so an install without data stores sends what it did before.
+  scan_data_stores = var.scan_data_stores ? true : null
 
   depends_on = [
     aws_cloudwatch_event_target.daily,

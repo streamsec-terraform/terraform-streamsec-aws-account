@@ -88,6 +88,8 @@ They mix freely, with three rules:
 - **One export set per account and region.** Its names are fixed, since the scanner looks them up, so a second install with data stores on in the same region (the console's stack, or this module with another `resource_prefix`) fails on them.
 - **Other accounts.** For a hub's spokes, set `scan_data_stores` in [`modules/volume-scanner-access`](../volume-scanner-access) as well.
 
+The scanner's acknowledgement tells Stream Security the data permissions are in place. It needs the `streamsec` provider 1.16.0 or later, which the module now requires with or without data stores: run `terraform init -upgrade`.
+
 ## Many regions and accounts
 
 From an organization's management account, or a delegated StackSets administrator, the console offers two StackSets:
@@ -203,7 +205,7 @@ Two things the apply needs that it did not before:
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.3 |
 | <a name="requirement_archive"></a> [archive](#requirement\_archive) | >= 2.0 |
 | <a name="requirement_aws"></a> [aws](#requirement\_aws) | ~> 6.0 |
-| <a name="requirement_streamsec"></a> [streamsec](#requirement\_streamsec) | >= 1.14.0 |
+| <a name="requirement_streamsec"></a> [streamsec](#requirement\_streamsec) | >= 1.16.0 |
 | <a name="requirement_time"></a> [time](#requirement\_time) | >= 0.11 |
 
 ## Providers
@@ -212,7 +214,7 @@ Two things the apply needs that it did not before:
 |------|---------|
 | <a name="provider_archive"></a> [archive](#provider\_archive) | >= 2.0 |
 | <a name="provider_aws"></a> [aws](#provider\_aws) | ~> 6.0 |
-| <a name="provider_streamsec"></a> [streamsec](#provider\_streamsec) | >= 1.14.0 |
+| <a name="provider_streamsec"></a> [streamsec](#provider\_streamsec) | >= 1.16.0 |
 | <a name="provider_time"></a> [time](#provider\_time) | >= 0.11 |
 
 ## Modules
