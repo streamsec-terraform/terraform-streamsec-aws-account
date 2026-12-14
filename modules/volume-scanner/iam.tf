@@ -263,7 +263,7 @@ resource "aws_iam_role_policy" "orchestrator" {
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = concat(local.run_family_task_statement, local.pass_scanner_roles_statement, [
+    Statement = concat(local.run_family_task_statement, local.pass_scanner_roles_statement, local.pass_data_task_role_statement, [
       {
         Sid       = "OrchestratorDescribeTasks"
         Effect    = "Allow"

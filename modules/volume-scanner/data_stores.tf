@@ -5,7 +5,22 @@
 locals {
   # Only when on, so a default install's task definitions stay as they are.
   data_stores_environment = [
-    for pair in [{ name = "COLLECTOR_SCAN_DATA_STORES", value = "true" }] : pair if var.scan_data_stores
+    for pair in [
+      { name = "COLLECTOR_SCAN_DATA_STORES", value = "true" },
+      # The orchestrator launches data children as this role.
+      { name = "COLLECTOR_ECS_DATA_TASK_ROLE_ARN", value = one(aws_iam_role.data_task[*].arn) },
+    ] : pair if var.scan_data_stores
+  ]
+
+  # Added to the orchestrator's policy.
+  pass_data_task_role_statement = [
+    for arn in aws_iam_role.data_task[*].arn : {
+      Sid       = "PassDataTaskRole"
+      Effect    = "Allow"
+      Action    = "iam:PassRole"
+      Resource  = arn
+      Condition = { StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" } }
+    }
   ]
 
   data_stores_network = var.scan_data_stores && var.create_scanner_vpc
@@ -18,8 +33,59 @@ module "data_export" {
 
   name             = "streamsec-data-export"
   region           = local.region
-  reader_role_arns = [aws_iam_role.task.arn]
+  reader_role_arns = aws_iam_role.data_task[*].arn
   tags             = local.tags
+}
+
+# Data children run as their own role, so the orchestrator and volume children can't read
+# objects. Its name matches the pattern spoke roles trust, as the task role's does.
+resource "aws_iam_role" "data_task" {
+  count = var.scan_data_stores ? 1 : 0
+
+  name = "${local.regional_name}-data-task-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect    = "Allow"
+        Principal = { Service = "ecs-tasks.amazonaws.com" }
+        Action    = "sts:AssumeRole"
+        Condition = {
+          StringEquals = { "aws:SourceAccount" = local.account_id }
+        }
+      }
+    ]
+  })
+
+  tags = local.tags
+}
+
+# The orchestrator only plans: which buckets, in which Region.
+resource "aws_iam_role_policy" "data_plan" {
+  count = var.scan_data_stores ? 1 : 0
+
+  name = "StreamScannerDataPlan"
+  role = aws_iam_role.task.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "ListBuckets"
+        Effect   = "Allow"
+        Action   = "s3:ListAllMyBuckets"
+        Resource = "*"
+      },
+      {
+        Sid       = "BucketRegions"
+        Effect    = "Allow"
+        Action    = "s3:GetBucketLocation"
+        Resource  = "arn:${local.partition}:s3:::*"
+        Condition = { StringEquals = { "s3:ResourceAccount" = local.account_id } }
+      },
+    ]
+  })
 }
 
 # The spoke role's copy in ../volume-scanner-access must match, for every Region.
@@ -27,7 +93,7 @@ resource "aws_iam_role_policy" "data_stores" {
   count = var.scan_data_stores ? 1 : 0
 
   name = "StreamScannerDataStores"
-  role = aws_iam_role.task.id
+  role = aws_iam_role.data_task[0].id
 
   policy = jsonencode({
     Version = "2012-10-17"

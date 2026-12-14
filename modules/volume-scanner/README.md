@@ -81,6 +81,7 @@ They mix freely, with three rules:
 
 `scan_data_stores = true` lets the scanner sample this account's S3 buckets, DynamoDB tables and RDS databases in the region for sensitive data. It only reads:
 
+- **Its own role.** The scanner reads data only in tasks that run as a data task role; the scanner's task role, which plans scans and reads disks, only lists buckets and their regions.
 - **S3 and DynamoDB** are read in place: list and get objects, describe and scan tables, and decrypt with your KMS keys only through those two services.
 - **RDS** is never restored or connected to. The scanner exports an automated snapshot to an export bucket, `streamsec-data-export-<account id>-<region>`, and reads the export. The bucket blocks public access, is encrypted with its own KMS key (about $1 a month) and deletes exports after 2 days at the latest. The module creates it, the key and the role RDS exports as.
 - **Opting out.** Tag a bucket, object, table or database `streamsec:data-scan` = `off` and the scanner skips it. The role's policy also denies reading it, with two limits of IAM: a bucket's tag counts only with S3 attribute-based access control on, and a database's only on snapshots taken after it was tagged with CopyTagsToSnapshot on.
@@ -236,10 +237,12 @@ Two things the apply needs that it did not before:
 | [aws_ecs_task_definition.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/ecs_task_definition) | resource |
 | [aws_ecs_task_definition.worker](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/ecs_task_definition) | resource |
 | [aws_eip.nat](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/eip) | resource |
+| [aws_iam_role.data_task](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
 | [aws_iam_role.events](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
 | [aws_iam_role.execution](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
 | [aws_iam_role.initial_scan](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
 | [aws_iam_role.task](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
+| [aws_iam_role_policy.data_plan](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy) | resource |
 | [aws_iam_role_policy.data_stores](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy) | resource |
 | [aws_iam_role_policy.events](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy) | resource |
 | [aws_iam_role_policy.execution_secrets](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy) | resource |
@@ -306,7 +309,7 @@ Two things the apply needs that it did not before:
 | <a name="input_max_concurrent_shards"></a> [max\_concurrent\_shards](#input\_max\_concurrent\_shards) | Maximum child scanner tasks in flight at once. Each consumes one subnet IP address. | `number` | `10` | no |
 | <a name="input_resource_prefix"></a> [resource\_prefix](#input\_resource\_prefix) | Prefix for all created resource names. Max 9 characters, letters/digits/hyphens — IAM role names consume the rest of the 64-char limit. | `string` | `""` | no |
 | <a name="input_scan_ai_workloads"></a> [scan\_ai\_workloads](#input\_scan\_ai\_workloads) | Detect AI/ML framework installs and surface them as workload metadata. | `bool` | `false` | no |
-| <a name="input_scan_data_stores"></a> [scan\_data\_stores](#input\_scan\_data\_stores) | Sample S3 buckets, DynamoDB tables and RDS databases for sensitive data, read only. Databases are read from exports of their automated snapshots, never restored. Adds a data policy to the task role, an export bucket, role and KMS key, and a DynamoDB gateway endpoint in the module's VPC. Stores tagged streamsec:data-scan = off are skipped. | `bool` | `false` | no |
+| <a name="input_scan_data_stores"></a> [scan\_data\_stores](#input\_scan\_data\_stores) | Sample S3 buckets, DynamoDB tables and RDS databases for sensitive data, read only. Databases are read from exports of their automated snapshots, never restored. Adds a data task role with a data policy, an export bucket, role and KMS key, and a DynamoDB gateway endpoint in the module's VPC. Stores tagged streamsec:data-scan = off are skipped. | `bool` | `false` | no |
 | <a name="input_scan_data_volumes"></a> [scan\_data\_volumes](#input\_scan\_data\_volumes) | Scan each instance's attached data volumes as well as its root volume. Each one is also snapshotted, and large volumes add scan time. EKS persistent volumes are skipped unless scan\_kubernetes\_volumes is true. | `bool` | `true` | no |
 | <a name="input_scan_databases"></a> [scan\_databases](#input\_scan\_databases) | Detect installed databases from their on-disk signatures. Adds a filesystem walk per instance. | `bool` | `false` | no |
 | <a name="input_scan_encrypted_volumes"></a> [scan\_encrypted\_volumes](#input\_scan\_encrypted\_volumes) | Grant the KMS permissions needed to read snapshots of encrypted volumes. Off means those instances report no findings, with no error anywhere. | `bool` | `true` | no |

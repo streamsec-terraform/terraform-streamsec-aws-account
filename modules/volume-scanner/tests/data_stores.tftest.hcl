@@ -98,6 +98,16 @@ mock_provider "streamsec" {
   }
 }
 
+override_resource {
+  target = aws_iam_role.task
+  values = { arn = "arn:aws:iam::111111111111:role/streamsec-ebs-scanner-tf-us-east-1-task-role" }
+}
+
+override_resource {
+  target = aws_iam_role.data_task
+  values = { arn = "arn:aws:iam::111111111111:role/streamsec-ebs-scanner-tf-us-east-1-data-task-role" }
+}
+
 mock_provider "archive" {}
 
 # time_sleep would really wait in the apply runs.
@@ -114,6 +124,8 @@ run "data_stores_are_off_by_default" {
     condition = alltrue([
       length(module.data_export) == 0,
       length(aws_iam_role_policy.data_stores) == 0,
+      length(aws_iam_role.data_task) == 0,
+      length(aws_iam_role_policy.data_plan) == 0,
       length(aws_vpc_endpoint.dynamodb) == 0,
     ])
     error_message = "With scan_data_stores unset, nothing of the data-store scan may be created."
@@ -127,7 +139,10 @@ run "data_stores_are_off_by_default" {
   assert {
     condition = alltrue([
       for definition in [aws_ecs_task_definition.this, aws_ecs_task_definition.worker] :
-      !contains([for e in jsondecode(definition.container_definitions)[0].environment : e.name], "COLLECTOR_SCAN_DATA_STORES")
+      length(setintersection(
+        [for e in jsondecode(definition.container_definitions)[0].environment : e.name],
+        ["COLLECTOR_SCAN_DATA_STORES", "COLLECTOR_ECS_DATA_TASK_ROLE_ARN"],
+      )) == 0
     ])
     error_message = "A default install's task definitions must not change."
   }
@@ -151,6 +166,41 @@ run "data_stores_on" {
       contains([for e in jsondecode(definition.container_definitions)[0].environment : "${e.name}=${e.value}"], "COLLECTOR_SCAN_DATA_STORES=true")
     ])
     error_message = "Both the orchestrator and the workers must be told to scan data stores."
+  }
+
+  # Only data children read data: they run as their own role, which only the orchestrator passes.
+  assert {
+    condition = alltrue([
+      aws_iam_role_policy.data_stores[0].role == aws_iam_role.data_task[0].id,
+      aws_iam_role_policy.data_plan[0].role == aws_iam_role.task.id,
+      contains(
+        [for e in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].environment : "${e.name}=${e.value}"],
+        "COLLECTOR_ECS_DATA_TASK_ROLE_ARN=${aws_iam_role.data_task[0].arn}",
+      ),
+      startswith(aws_iam_role.data_task[0].name, "streamsec-ebs-scanner-tf-"),
+    ])
+    error_message = "The data policy belongs to the data task role, and the orchestrator must launch data children as it."
+  }
+
+  assert {
+    condition = jsonencode([
+      for statement in jsondecode(aws_iam_role_policy.data_plan[0].policy).Statement :
+      [statement.Sid, statement.Action, statement.Resource, try(statement.Condition, null)]
+      ]) == jsonencode([
+      ["ListBuckets", "s3:ListAllMyBuckets", "*", null],
+      ["BucketRegions", "s3:GetBucketLocation", "arn:aws:s3:::*", { StringEquals = { "s3:ResourceAccount" = "111111111111" } }],
+    ])
+    error_message = "The task role may only list buckets and read their regions."
+  }
+
+  assert {
+    condition = alltrue([
+      for policy in [aws_iam_role_policy.orchestrator.policy, aws_iam_role_policy.events.policy, aws_iam_role_policy.initial_scan[0].policy] :
+      contains(flatten([
+        for s in jsondecode(policy).Statement : flatten([s.Resource]) if contains(flatten([s.Action]), "iam:PassRole")
+      ]), aws_iam_role.data_task[0].arn) == (policy == aws_iam_role_policy.orchestrator.policy)
+    ])
+    error_message = "Only the orchestrator may pass the data task role."
   }
 
   # Pinned: any new grant here is a change to review.
