@@ -153,7 +153,8 @@ resource "streamsec_aws_scanner_access_ack" "this" {
   depends_on = [
     aws_iam_role.this,
     aws_iam_role_policy.this,
-    # With scan_data_stores: the data policy and the export sets.
+    # With scan_data_stores: the data role and policy, and the export sets.
+    aws_iam_role.data,
     aws_iam_role_policy.data_stores,
     module.data_export,
   ]

@@ -104,6 +104,11 @@ override_resource {
 }
 
 override_resource {
+  target = aws_iam_role.worker
+  values = { arn = "arn:aws:iam::111111111111:role/streamsec-ebs-scanner-tf-us-east-1-worker-task-role" }
+}
+
+override_resource {
   target = aws_iam_role.data_task
   values = { arn = "arn:aws:iam::111111111111:role/streamsec-ebs-scanner-tf-us-east-1-data-task-role" }
 }
@@ -125,6 +130,7 @@ run "data_stores_are_off_by_default" {
       length(module.data_export) == 0,
       length(aws_iam_role_policy.data_stores) == 0,
       length(aws_iam_role.data_task) == 0,
+      length(aws_iam_role.worker) == 0,
       length(aws_iam_role_policy.data_plan) == 0,
       length(aws_vpc_endpoint.dynamodb) == 0,
     ])
@@ -180,6 +186,29 @@ run "data_stores_on" {
       startswith(aws_iam_role.data_task[0].name, "streamsec-ebs-scanner-tf-"),
     ])
     error_message = "The data policy belongs to the data task role, and the orchestrator must launch data children as it."
+  }
+
+  # Volume children scan as before, but can't start a data child: no fan-out on their role.
+  assert {
+    condition = alltrue([
+      aws_ecs_task_definition.worker.task_role_arn == aws_iam_role.worker[0].arn,
+      aws_ecs_task_definition.this.task_role_arn == aws_iam_role.task.arn,
+      aws_iam_role_policy.worker[0].policy == aws_iam_role_policy.task.policy,
+      aws_iam_role_policy.worker[0].role == aws_iam_role.worker[0].id,
+      aws_iam_role_policy.orchestrator.role == aws_iam_role.task.id,
+      aws_iam_role.worker[0].name == "streamsec-ebs-scanner-tf-us-east-1-worker-task-role",
+    ])
+    error_message = "Volume children must run as the worker role, which holds the scan policy and no fan-out."
+  }
+
+  assert {
+    condition = jsondecode(aws_iam_role_policy.data_task_spokes[0].policy).Statement == [{
+      Sid      = "AssumeSpokeDataRoles"
+      Effect   = "Allow"
+      Action   = "sts:AssumeRole"
+      Resource = "arn:aws:iam::*:role/StreamScannerSpokeDataRole"
+    }]
+    error_message = "In a hub, data children may assume only the spokes' data role."
   }
 
   assert {

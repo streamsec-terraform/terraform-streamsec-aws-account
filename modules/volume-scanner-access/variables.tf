@@ -17,7 +17,7 @@ variable "tags" {
 }
 
 variable "scan_data_stores" {
-  description = "Let the hub's scanner sample this account's S3 buckets, DynamoDB tables and RDS databases for sensitive data, read only. Databases are read from exports of their automated snapshots, never restored. Adds a data policy to the role, and an export bucket, role and KMS key in each of data_export_regions. Stores tagged streamsec:data-scan = off are skipped."
+  description = "Let the hub's scanner sample this account's S3 buckets, DynamoDB tables and RDS databases for sensitive data, read only. Databases are read from exports of their automated snapshots, never restored. Adds a data role, which only the hub's data scanner can assume, and an export bucket, role and KMS key in each of data_export_regions. Stores tagged streamsec:data-scan = off are skipped."
   type        = bool
   default     = false
   nullable    = false

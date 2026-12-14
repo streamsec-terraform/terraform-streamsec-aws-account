@@ -68,7 +68,7 @@ run "data_stores_are_off_by_default" {
   command = plan
 
   assert {
-    condition     = length(module.data_export) == 0 && length(aws_iam_role_policy.data_stores) == 0
+    condition     = length(module.data_export) == 0 && length(aws_iam_role_policy.data_stores) == 0 && length(aws_iam_role.data) == 0
     error_message = "With scan_data_stores unset, nothing of the data-store scan may be created."
   }
 }
@@ -92,8 +92,25 @@ run "data_stores_on_export_in_the_providers_region" {
   }
 
   assert {
-    condition     = aws_iam_role_policy.data_stores[0].role == aws_iam_role.this.id
-    error_message = "The data policy goes on the role the hub assumes."
+    condition     = aws_iam_role_policy.data_stores[0].role == aws_iam_role.data[0].id && aws_iam_role.data[0].name == "StreamScannerSpokeDataRole"
+    error_message = "The data policy goes on the spoke's data role, not on the role the hub's other tasks assume."
+  }
+
+  # Only the hub's data task role, with the hub's external id.
+  assert {
+    condition = jsonencode(jsondecode(aws_iam_role.data[0].assume_role_policy).Statement[0]) == jsonencode({
+      Action = "sts:AssumeRole"
+      Condition = {
+        StringEquals = { "sts:ExternalId" = "EXTID123" }
+        StringLike = { "aws:PrincipalArn" = [
+          "arn:aws:iam::111122223333:role/streamsec-scanner-data-*",
+          "arn:aws:iam::111122223333:role/*streamsec-ebs-scanner-tf-*-data-task-role",
+        ] }
+      }
+      Effect    = "Allow"
+      Principal = { AWS = "arn:aws:iam::111122223333:root" }
+    })
+    error_message = "The data role must trust only the hub's data task role names, with the hub's external id."
   }
 
   # The hub's statements (../volume-scanner/tests/data_stores.tftest.hcl), for every Region.

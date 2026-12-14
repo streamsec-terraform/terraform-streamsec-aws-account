@@ -12,16 +12,31 @@ locals {
     ] : pair if var.scan_data_stores
   ]
 
-  # Added to the orchestrator's policy.
+  # Added to the orchestrator's policy: the roles its children run as.
   pass_data_task_role_statement = [
-    for arn in aws_iam_role.data_task[*].arn : {
-      Sid       = "PassDataTaskRole"
+    for arns in [concat(aws_iam_role.worker[*].arn, aws_iam_role.data_task[*].arn)] : {
+      Sid       = "PassChildRoles"
       Effect    = "Allow"
       Action    = "iam:PassRole"
-      Resource  = arn
+      Resource  = arns
       Condition = { StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" } }
-    }
+    } if var.scan_data_stores
   ]
+
+  # The worker and data roles: ECS tasks of this account only.
+  ecs_task_trust = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect    = "Allow"
+        Principal = { Service = "ecs-tasks.amazonaws.com" }
+        Action    = "sts:AssumeRole"
+        Condition = {
+          StringEquals = { "aws:SourceAccount" = local.account_id }
+        }
+      }
+    ]
+  })
 
   data_stores_network = var.scan_data_stores && var.create_scanner_vpc
   check_s3_route      = var.scan_data_stores && local.byo_validate
@@ -37,28 +52,51 @@ module "data_export" {
   tags             = local.tags
 }
 
-# Data children run as their own role, so the orchestrator and volume children can't read
-# objects. Its name matches the pattern spoke roles trust, as the task role's does.
+# Volume children run as this role: the task role's scan policy, without the orchestrator's
+# fan-out or bucket listing. Spoke roles trust its name, as the task role's.
+resource "aws_iam_role" "worker" {
+  count = var.scan_data_stores ? 1 : 0
+
+  name               = "${local.regional_name}-worker-task-role"
+  assume_role_policy = local.ecs_task_trust
+  tags               = local.tags
+}
+
+resource "aws_iam_role_policy" "worker" {
+  count = var.scan_data_stores ? 1 : 0
+
+  name   = "EBSScannerPolicy"
+  role   = aws_iam_role.worker[0].id
+  policy = aws_iam_role_policy.task.policy
+}
+
+# Data children run as their own role, so the orchestrator and volume children can't read data.
 resource "aws_iam_role" "data_task" {
   count = var.scan_data_stores ? 1 : 0
 
-  name = "${local.regional_name}-data-task-role"
+  name               = "${local.regional_name}-data-task-role"
+  assume_role_policy = local.ecs_task_trust
+  tags               = local.tags
+}
 
-  assume_role_policy = jsonencode({
+# In a hub, spokes' data only through their data role, which trusts only this role's name.
+resource "aws_iam_role_policy" "data_task_spokes" {
+  count = var.scan_data_stores ? 1 : 0
+
+  name = "StreamScannerSpokeData"
+  role = aws_iam_role.data_task[0].id
+
+  policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
       {
-        Effect    = "Allow"
-        Principal = { Service = "ecs-tasks.amazonaws.com" }
-        Action    = "sts:AssumeRole"
-        Condition = {
-          StringEquals = { "aws:SourceAccount" = local.account_id }
-        }
-      }
+        Sid      = "AssumeSpokeDataRoles"
+        Effect   = "Allow"
+        Action   = "sts:AssumeRole"
+        Resource = "arn:${local.partition}:iam::*:role/StreamScannerSpokeDataRole"
+      },
     ]
   })
-
-  tags = local.tags
 }
 
 # The orchestrator only plans: which buckets, in which Region.

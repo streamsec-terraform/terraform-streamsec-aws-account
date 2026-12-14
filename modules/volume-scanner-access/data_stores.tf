@@ -21,8 +21,41 @@ module "data_export" {
 
   name             = "streamsec-spoke-data-export"
   region           = each.key
-  reader_role_arns = [aws_iam_role.this.arn]
+  reader_role_arns = aws_iam_role.data[*].arn
   tags             = var.tags
+}
+
+# Data reads on their own role, which only the hub's data task role may assume, so the hub's
+# orchestrator and volume children, which assume StreamScannerSpokeRole, can't read data.
+resource "aws_iam_role" "data" {
+  count = var.scan_data_stores ? 1 : 0
+
+  name                 = "StreamScannerSpokeDataRole"
+  description          = "Lets the Stream Security data scanner in the hub account read samples in this account."
+  max_session_duration = 3600
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect    = "Allow"
+        Principal = { AWS = "arn:${local.partition}:iam::${local.hub.hub_cloud_account_id}:root" }
+        Action    = "sts:AssumeRole"
+        Condition = {
+          StringEquals = { "sts:ExternalId" = local.hub.external_id }
+          # The hub's data task role, as the console's stack and ../volume-scanner name it.
+          StringLike = {
+            "aws:PrincipalArn" = [
+              for pattern in ["streamsec-scanner-data-*", "*streamsec-ebs-scanner-tf-*-data-task-role"] :
+              "arn:${local.partition}:iam::${local.hub.hub_cloud_account_id}:role/${pattern}"
+            ]
+          }
+        }
+      },
+    ]
+  })
+
+  tags = merge(var.tags, { "streamsec:component" = "scanner-access" })
 }
 
 # The hub's own data policy in ../volume-scanner, for every Region: the export sets
@@ -31,7 +64,7 @@ resource "aws_iam_role_policy" "data_stores" {
   count = var.scan_data_stores ? 1 : 0
 
   name = "StreamScannerDataStores"
-  role = aws_iam_role.this.id
+  role = aws_iam_role.data[0].id
 
   policy = jsonencode({
     Version = "2012-10-17"
