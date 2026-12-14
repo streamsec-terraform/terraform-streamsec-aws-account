@@ -51,6 +51,7 @@ resource "aws_iam_role_policy" "data_stores" {
         ]
         Resource = "*"
       },
+      # This account's buckets only, whatever other accounts' bucket policies allow.
       {
         Sid    = "S3Read"
         Effect = "Allow"
@@ -66,6 +67,7 @@ resource "aws_iam_role_policy" "data_stores" {
           "arn:${local.partition}:s3:::*",
           "arn:${local.partition}:s3:::*/*",
         ]
+        Condition = { StringEquals = { "s3:ResourceAccount" = local.account_id } }
       },
       {
         Sid      = "DynamoDBRead"
@@ -96,17 +98,24 @@ resource "aws_iam_role_policy" "data_stores" {
         Effect    = "Allow"
         Action    = "iam:PassRole"
         Resource  = "arn:${local.partition}:iam::${local.account_id}:role/streamsec-spoke-data-export-*"
-        Condition = { StringEquals = { "iam:PassedToService" = "rds.amazonaws.com" } }
+        Condition = { StringEquals = { "iam:PassedToService" = ["rds.amazonaws.com", "export.rds.amazonaws.com"] } }
       },
       {
         Sid      = "ExportKeyGrant"
         Effect   = "Allow"
-        Action   = ["kms:CreateGrant", "kms:DescribeKey"]
+        Action   = "kms:CreateGrant"
         Resource = "arn:${local.partition}:kms:*:${local.account_id}:key/*"
         Condition = {
           "ForAnyValue:StringEquals" = { "kms:ResourceAliases" = "alias/streamsec-spoke-data-export" }
-          BoolIfExists               = { "kms:GrantIsForAWSResource" = "true" }
+          Bool                       = { "kms:GrantIsForAWSResource" = "true" }
         }
+      },
+      {
+        Sid       = "ExportKeyDescribe"
+        Effect    = "Allow"
+        Action    = "kms:DescribeKey"
+        Resource  = "arn:${local.partition}:kms:*:${local.account_id}:key/*"
+        Condition = { "ForAnyValue:StringEquals" = { "kms:ResourceAliases" = "alias/streamsec-spoke-data-export" } }
       },
       {
         Sid      = "SourceKeyGrant"

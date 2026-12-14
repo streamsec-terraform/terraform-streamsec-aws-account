@@ -72,7 +72,7 @@ run "bucket_is_private_short_lived_and_on_its_own_key" {
   }
 
   assert {
-    condition = alltrue([for rule in aws_s3_bucket_lifecycle_configuration.this.rule : alltrue([
+    condition = length(aws_s3_bucket_lifecycle_configuration.this.rule) == 1 && alltrue([for rule in aws_s3_bucket_lifecycle_configuration.this.rule : alltrue([
       rule.status == "Enabled",
       one(rule.expiration).days == 2,
       one(rule.abort_incomplete_multipart_upload).days_after_initiation == 1,
@@ -81,7 +81,7 @@ run "bucket_is_private_short_lived_and_on_its_own_key" {
   }
 
   assert {
-    condition = alltrue([for rule in aws_s3_bucket_server_side_encryption_configuration.this.rule : alltrue([
+    condition = length(aws_s3_bucket_server_side_encryption_configuration.this.rule) == 1 && alltrue([for rule in aws_s3_bucket_server_side_encryption_configuration.this.rule : alltrue([
       one(rule.apply_server_side_encryption_by_default).sse_algorithm == "aws:kms",
       one(rule.apply_server_side_encryption_by_default).kms_master_key_id == aws_kms_key.this.arn,
     ])])
@@ -110,14 +110,14 @@ run "only_the_readers_and_rds_get_the_exports" {
         Sid       = "OnlyTheScannerReadsExports"
         Effect    = "Deny"
         Principal = "*"
-        Action    = "s3:GetObject"
+        Action    = "s3:GetObject*"
         Resource  = "arn:aws:s3:::streamsec-data-export-111111111111-eu-west-1/*"
         Condition = { ArnNotEquals = { "aws:PrincipalArn" = [
           "arn:aws:iam::111111111111:role/scanner",
           "arn:aws:iam::111111111111:role/streamsec-data-export-eu-west-1",
         ] } }
     }])
-    error_message = "Everyone but the readers and the export role must be denied GetObject."
+    error_message = "Everyone but the readers and the export role must be denied GetObject and GetObjectVersion."
   }
 
   assert {
@@ -136,5 +136,10 @@ run "only_the_readers_and_rds_get_the_exports" {
       "arn:aws:s3:::streamsec-data-export-111111111111-eu-west-1/*",
     ]
     error_message = "The export role may write to its own bucket only."
+  }
+
+  assert {
+    condition     = jsondecode(aws_iam_role_policy.this.policy).Statement[1].Resource == "arn:aws:kms:eu-west-1:111111111111:key/export"
+    error_message = "The export role may use its own key only, for the bucket's default encryption."
   }
 }

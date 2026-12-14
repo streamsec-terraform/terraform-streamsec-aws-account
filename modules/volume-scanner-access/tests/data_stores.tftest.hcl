@@ -117,7 +117,8 @@ run "data_stores_on_export_in_the_providers_region" {
         "arn:aws:rds:*:444455556666:cluster-snapshot:rds:*",
       ]]
       PassExportRole      = ["Allow", "iam:PassRole", "arn:aws:iam::444455556666:role/streamsec-spoke-data-export-*"]
-      ExportKeyGrant      = ["Allow", ["kms:CreateGrant", "kms:DescribeKey"], "arn:aws:kms:*:444455556666:key/*"]
+      ExportKeyGrant      = ["Allow", "kms:CreateGrant", "arn:aws:kms:*:444455556666:key/*"]
+      ExportKeyDescribe   = ["Allow", "kms:DescribeKey", "arn:aws:kms:*:444455556666:key/*"]
       SourceKeyGrant      = ["Allow", ["kms:CreateGrant", "kms:DescribeKey"], "*"]
       CleanUpExports      = ["Allow", "s3:DeleteObject", "arn:aws:s3:::streamsec-spoke-data-export-444455556666-*/*"]
       DenyOptedOutObjects = ["Deny", "s3:GetObject", "arn:aws:s3:::*/*"]
@@ -130,13 +131,16 @@ run "data_stores_on_export_in_the_providers_region" {
     condition = jsonencode({
       for statement in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement :
       statement.Sid => statement.Condition
-      if contains(["DecryptDataStores", "ExportKeyGrant", "SourceKeyGrant", "DenyOptedOutObjects", "DenyOptedOutStores"], statement.Sid)
+      if !contains(["DataStoresList", "DynamoDBRead", "ExportAutomatedSnapshots", "CleanUpExports"], statement.Sid)
       }) == jsonencode({
+      S3Read            = { StringEquals = { "s3:ResourceAccount" = "444455556666" } }
       DecryptDataStores = { StringLike = { "kms:ViaService" = ["s3.*.amazonaws.com", "dynamodb.*.amazonaws.com"] } }
+      PassExportRole    = { StringEquals = { "iam:PassedToService" = ["rds.amazonaws.com", "export.rds.amazonaws.com"] } }
       ExportKeyGrant = {
         "ForAnyValue:StringEquals" = { "kms:ResourceAliases" = "alias/streamsec-spoke-data-export" }
-        BoolIfExists               = { "kms:GrantIsForAWSResource" = "true" }
+        Bool                       = { "kms:GrantIsForAWSResource" = "true" }
       }
+      ExportKeyDescribe = { "ForAnyValue:StringEquals" = { "kms:ResourceAliases" = "alias/streamsec-spoke-data-export" } }
       SourceKeyGrant = {
         StringLike   = { "kms:ViaService" = "rds.*.amazonaws.com" }
         BoolIfExists = { "kms:GrantIsForAWSResource" = "true" }
@@ -144,7 +148,7 @@ run "data_stores_on_export_in_the_providers_region" {
       DenyOptedOutObjects = { StringEqualsIgnoreCase = { "s3:ExistingObjectTag/streamsec:data-scan" = "off" } }
       DenyOptedOutStores  = { StringEqualsIgnoreCase = { "aws:ResourceTag/streamsec:data-scan" = "off" } }
     })
-    error_message = "Keys only through S3, DynamoDB and RDS, export keys by alias, and the streamsec:data-scan = off opt-out."
+    error_message = "This account's buckets, keys only through S3, DynamoDB and RDS, export keys by alias, and the streamsec:data-scan = off opt-out."
   }
 }
 

@@ -47,6 +47,7 @@ resource "aws_iam_role_policy" "data_stores" {
         ]
         Resource = "*"
       },
+      # This account's buckets only, whatever other accounts' bucket policies allow.
       {
         Sid    = "S3Read"
         Effect = "Allow"
@@ -62,6 +63,7 @@ resource "aws_iam_role_policy" "data_stores" {
           "arn:${local.partition}:s3:::*",
           "arn:${local.partition}:s3:::*/*",
         ]
+        Condition = { StringEquals = { "s3:ResourceAccount" = local.account_id } }
       },
       {
         Sid      = "DynamoDBRead"
@@ -97,16 +99,21 @@ resource "aws_iam_role_policy" "data_stores" {
         Effect    = "Allow"
         Action    = "iam:PassRole"
         Resource  = module.data_export[0].role_arn
-        Condition = { StringEquals = { "iam:PassedToService" = "rds.amazonaws.com" } }
+        Condition = { StringEquals = { "iam:PassedToService" = ["rds.amazonaws.com", "export.rds.amazonaws.com"] } }
       },
-      # Only RDS may create the grant, never the scanner for itself; IfExists because
-      # DescribeKey has no such key.
+      # Only RDS may create the grant, never the scanner for itself.
       {
         Sid       = "ExportKeyGrant"
         Effect    = "Allow"
-        Action    = ["kms:CreateGrant", "kms:DescribeKey"]
+        Action    = "kms:CreateGrant"
         Resource  = module.data_export[0].key_arn
-        Condition = { BoolIfExists = { "kms:GrantIsForAWSResource" = "true" } }
+        Condition = { Bool = { "kms:GrantIsForAWSResource" = "true" } }
+      },
+      {
+        Sid      = "ExportKeyDescribe"
+        Effect   = "Allow"
+        Action   = "kms:DescribeKey"
+        Resource = module.data_export[0].key_arn
       },
       {
         Sid      = "SourceKeyGrant"
@@ -124,8 +131,8 @@ resource "aws_iam_role_policy" "data_stores" {
         Action   = "s3:DeleteObject"
         Resource = "${module.data_export[0].bucket_arn}/*"
       },
-      # The customer's opt-out tag. A bucket tag binds only with S3 ABAC on, so the
-      # scanner also skips tagged stores itself.
+      # The opt-out tag. A bucket's binds only with S3 ABAC on and a database's only once
+      # copied to its snapshots, so the scanner also skips tagged stores itself.
       {
         Sid       = "DenyOptedOutObjects"
         Effect    = "Deny"
@@ -170,7 +177,7 @@ data "aws_prefix_list" "s3" {
 
   filter {
     name   = "prefix-list-name"
-    values = ["*.${local.region}.s3"]
+    values = ["*com.amazonaws.${local.region}.s3"]
   }
 }
 

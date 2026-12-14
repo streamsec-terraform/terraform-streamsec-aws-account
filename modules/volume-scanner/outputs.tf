@@ -69,7 +69,7 @@ output "collection_token_secret_name" {
 }
 
 output "data_stores_s3_route" {
-  description = "With scan_data_stores in your own subnets: whether they reach S3 through a gateway endpoint, since sampled data otherwise crosses the NAT gateway, billed per GB. Null otherwise."
+  description = "With scan_data_stores in your own subnets and validate_subnet_egress on: whether they reach S3 through a gateway endpoint, since sampled data otherwise crosses the NAT gateway, billed per GB. Null otherwise."
   value = !local.check_s3_route ? null : (
     length(local.byo_subnets_without_s3_route) == 0
     ? "Every subnet reaches S3 through a gateway endpoint."

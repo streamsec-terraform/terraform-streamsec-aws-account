@@ -53,6 +53,12 @@ resource "aws_iam_role_policy" "this" {
           StringEquals = { "s3:ResourceAccount" = local.account_id }
         }
       },
+      # The bucket's default encryption uses this key for the export's writes.
+      {
+        Effect   = "Allow"
+        Action   = ["kms:GenerateDataKey*", "kms:Encrypt", "kms:Decrypt", "kms:DescribeKey"]
+        Resource = aws_kms_key.this.arn
+      },
     ]
   })
 }
@@ -173,8 +179,9 @@ resource "aws_s3_bucket_policy" "this" {
         Sid       = "OnlyTheScannerReadsExports"
         Effect    = "Deny"
         Principal = "*"
-        Action    = "s3:GetObject"
-        Resource  = "${aws_s3_bucket.this.arn}/*"
+        # GetObjectVersion reads an unversioned object too.
+        Action   = "s3:GetObject*"
+        Resource = "${aws_s3_bucket.this.arn}/*"
         Condition = {
           ArnNotEquals = { "aws:PrincipalArn" = concat(var.reader_role_arns, [aws_iam_role.this.arn]) }
         }

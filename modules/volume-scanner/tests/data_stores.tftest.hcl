@@ -161,7 +161,8 @@ run "data_stores_on" {
       DecryptDataStores        = ["Allow", "kms:Decrypt"]
       ExportAutomatedSnapshots = ["Allow", "rds:StartExportTask"]
       PassExportRole           = ["Allow", "iam:PassRole"]
-      ExportKeyGrant           = ["Allow", ["kms:CreateGrant", "kms:DescribeKey"]]
+      ExportKeyGrant           = ["Allow", "kms:CreateGrant"]
+      ExportKeyDescribe        = ["Allow", "kms:DescribeKey"]
       SourceKeyGrant           = ["Allow", ["kms:CreateGrant", "kms:DescribeKey"]]
       CleanUpExports           = ["Allow", "s3:DeleteObject"]
       DenyOptedOutObjects      = ["Deny", "s3:GetObject"]
@@ -200,6 +201,19 @@ run "data_stores_on" {
   }
 
   assert {
+    condition = jsonencode({
+      for statement in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement :
+      statement.Sid => statement.Condition
+      if contains(["S3Read", "PassExportRole", "ExportKeyGrant"], statement.Sid)
+      }) == jsonencode({
+      S3Read         = { StringEquals = { "s3:ResourceAccount" = "111111111111" } }
+      PassExportRole = { StringEquals = { "iam:PassedToService" = ["rds.amazonaws.com", "export.rds.amazonaws.com"] } }
+      ExportKeyGrant = { Bool = { "kms:GrantIsForAWSResource" = "true" } }
+    })
+    error_message = "S3 reads stay in this account, and only RDS gets the export role and a grant on its key."
+  }
+
+  assert {
     condition     = module.data_export[0].bucket_name == "streamsec-data-export-111111111111-us-east-1"
     error_message = "The export bucket must have the name the scanner looks for."
   }
@@ -233,6 +247,15 @@ run "own_subnets_with_an_s3_gateway_route" {
   assert {
     condition     = output.data_stores_s3_route == "Every subnet reaches S3 through a gateway endpoint."
     error_message = "A subnet whose route table routes S3's prefix list must be reported as fine."
+  }
+
+  # The mock answers any query, so the query itself is what is checked.
+  assert {
+    condition = jsonencode({ for f in data.aws_route_tables.byo_s3_route["0"].filter : f.name => f.values }) == jsonencode({
+      "route-table-id"                   = [data.aws_route_table.byo_explicit["0"].id]
+      "route.destination-prefix-list-id" = ["pl-s3"]
+    })
+    error_message = "The S3 route lookup must ask for the subnet's route table with a route to S3's prefix list."
   }
 }
 
