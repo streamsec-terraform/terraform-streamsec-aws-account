@@ -170,8 +170,8 @@ resource "aws_vpc_endpoint" "dynamodb" {
   tags = merge(local.tags, { Name = "${local.regional_name}-dynamodb-endpoint" })
 }
 
-# In your own subnets, sampled S3 data without an S3 gateway route crosses the NAT,
-# billed per GB: reported in an output, never a failure.
+# In your own subnets, sampled S3 data without an S3 gateway route may be billed per GB
+# (through a NAT): reported in an output, never a failure.
 data "aws_prefix_list" "s3" {
   count = local.check_s3_route ? 1 : 0
 

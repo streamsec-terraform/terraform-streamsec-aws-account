@@ -275,7 +275,7 @@ run "own_subnets_without_an_s3_gateway_route_are_reported_not_refused" {
   }
 
   assert {
-    condition     = startswith(output.data_stores_s3_route, "subnet-private-b: sampled S3 data from these subnets crosses the NAT gateway")
+    condition     = startswith(output.data_stores_s3_route, "subnet-private-b: no S3 gateway endpoint in their route tables")
     error_message = "The subnet with no S3 gateway route must be named."
   }
 }
