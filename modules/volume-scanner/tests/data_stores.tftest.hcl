@@ -1,0 +1,258 @@
+# NOTE: `terraform test` on this file needs Terraform >= 1.7 (mock_provider),
+# stricter than the module's own required_version. Plan/apply is unaffected.
+
+# Mocks as in network.tftest.hcl (whose notes apply), plus the export set's ARNs.
+mock_provider "aws" {
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::111111111111:role/mock-scanner-role" }
+  }
+  # Needed by the `command = apply` runs below: the provider validates these as
+  # ARNs, and a generated placeholder fails with "invalid prefix".
+  mock_resource "aws_ecs_cluster" {
+    defaults = { arn = "arn:aws:ecs:us-east-1:111111111111:cluster/mock-scanner" }
+  }
+  mock_resource "aws_ecs_task_definition" {
+    defaults = { arn = "arn:aws:ecs:us-east-1:111111111111:task-definition/streamsec-ebs-scanner-tf:1" }
+  }
+  mock_resource "aws_kms_key" {
+    defaults = {
+      arn    = "arn:aws:kms:us-east-1:111111111111:key/export"
+      key_id = "export"
+    }
+  }
+  mock_resource "aws_s3_bucket" {
+    defaults = { arn = "arn:aws:s3:::streamsec-data-export-111111111111-us-east-1" }
+  }
+  mock_data "aws_prefix_list" {
+    defaults = { id = "pl-s3" }
+  }
+  mock_data "aws_region" {
+    defaults = { region = "us-east-1" }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111111111111" }
+  }
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+  # No CloudFormation-deployed scanner in the region unless a run overrides this.
+  mock_data "aws_ecs_clusters" {
+    defaults = { cluster_arns = [] }
+  }
+  # The service name is resolved rather than built from a string, so that aws-cn's
+  # "cn." prefix is handled and a missing service fails at plan.
+  mock_data "aws_vpc_endpoint_service" {
+    defaults = {
+      service_name       = "com.amazonaws.us-east-1.resolved"
+      availability_zones = ["us-east-1a", "us-east-1b"]
+    }
+  }
+  mock_data "aws_availability_zones" {
+    defaults = { names = ["us-east-1a", "us-east-1b"] }
+  }
+  mock_data "aws_subnet" {
+    defaults = {
+      id                = "subnet-mocked"
+      vpc_id            = "vpc-scanner"
+      cidr_block        = "10.0.0.0/24"
+      availability_zone = "us-east-1a"
+    }
+  }
+  # DNS support ON by default; a run overrides it to prove the check fires.
+  mock_data "aws_vpc" {
+    defaults = {
+      enable_dns_support   = true
+      enable_dns_hostnames = true
+    }
+  }
+  mock_data "aws_route_tables" {
+    defaults = { ids = ["rtb-explicit"] }
+  }
+  mock_data "aws_route_table" {
+    defaults = {
+      routes = [{
+        cidr_block                 = "0.0.0.0/0"
+        destination_prefix_list_id = ""
+        nat_gateway_id             = "nat-abc123"
+        gateway_id                 = ""
+        transit_gateway_id         = ""
+        vpc_endpoint_id            = ""
+        network_interface_id       = ""
+        instance_id                = ""
+        core_network_arn           = ""
+        local_gateway_id           = ""
+      }]
+    }
+  }
+}
+
+mock_provider "streamsec" {
+  mock_data "streamsec_host" {
+    defaults = { url = "https://acme.streamsec.io" }
+  }
+  mock_data "streamsec_aws_account" {
+    defaults = {
+      cloud_account_id           = "111111111111"
+      streamsec_collection_token = "collection-token"
+    }
+  }
+}
+
+mock_provider "archive" {}
+
+# time_sleep would really wait in the apply runs.
+mock_provider "time" {}
+
+variables {
+  customer_id = "customer-abc"
+}
+
+run "data_stores_are_off_by_default" {
+  command = apply
+
+  assert {
+    condition = alltrue([
+      length(module.data_export) == 0,
+      length(aws_iam_role_policy.data_stores) == 0,
+      length(aws_vpc_endpoint.dynamodb) == 0,
+    ])
+    error_message = "With scan_data_stores unset, nothing of the data-store scan may be created."
+  }
+
+  assert {
+    condition = alltrue([
+      for definition in [aws_ecs_task_definition.this, aws_ecs_task_definition.worker] :
+      !contains([for e in jsondecode(definition.container_definitions)[0].environment : e.name], "COLLECTOR_SCAN_DATA_STORES")
+    ])
+    error_message = "A default install's task definitions must not change."
+  }
+}
+
+run "data_stores_on" {
+  command = apply
+
+  variables {
+    scan_data_stores = true
+  }
+
+  assert {
+    condition = alltrue([
+      for definition in [aws_ecs_task_definition.this, aws_ecs_task_definition.worker] :
+      contains([for e in jsondecode(definition.container_definitions)[0].environment : "${e.name}=${e.value}"], "COLLECTOR_SCAN_DATA_STORES=true")
+    ])
+    error_message = "Both the orchestrator and the workers must be told to scan data stores."
+  }
+
+  # Pinned: any new grant here is a change to review.
+  assert {
+    condition = jsonencode({
+      for statement in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement :
+      statement.Sid => [statement.Effect, statement.Action]
+      }) == jsonencode({
+      DataStoresList = ["Allow", [
+        "s3:ListAllMyBuckets", "dynamodb:ListTables", "rds:DescribeDBInstances", "rds:DescribeDBClusters",
+        "rds:DescribeDBSnapshots", "rds:DescribeDBClusterSnapshots", "rds:DescribeExportTasks", "rds:ListTagsForResource",
+      ]]
+      S3Read = ["Allow", [
+        "s3:GetBucketLocation", "s3:GetBucketRequestPayment", "s3:GetBucketTagging",
+        "s3:GetInventoryConfiguration", "s3:ListBucket", "s3:GetObject",
+      ]]
+      DynamoDBRead             = ["Allow", ["dynamodb:DescribeTable", "dynamodb:ListTagsOfResource", "dynamodb:Scan"]]
+      DecryptDataStores        = ["Allow", "kms:Decrypt"]
+      ExportAutomatedSnapshots = ["Allow", "rds:StartExportTask"]
+      PassExportRole           = ["Allow", "iam:PassRole"]
+      ExportKeyGrant           = ["Allow", ["kms:CreateGrant", "kms:DescribeKey"]]
+      SourceKeyGrant           = ["Allow", ["kms:CreateGrant", "kms:DescribeKey"]]
+      CleanUpExports           = ["Allow", "s3:DeleteObject"]
+      DenyOptedOutObjects      = ["Deny", "s3:GetObject"]
+      DenyOptedOutStores       = ["Deny", ["s3:GetObject", "s3:ListBucket", "dynamodb:Scan", "rds:StartExportTask"]]
+    })
+    error_message = "The data policy's statements changed."
+  }
+
+  assert {
+    condition = jsonencode({
+      for statement in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement :
+      statement.Sid => statement.Resource
+      if contains(["DynamoDBRead", "ExportAutomatedSnapshots", "PassExportRole", "ExportKeyGrant", "CleanUpExports"], statement.Sid)
+      }) == jsonencode({
+      DynamoDBRead = "arn:aws:dynamodb:us-east-1:111111111111:table/*"
+      ExportAutomatedSnapshots = [
+        "arn:aws:rds:us-east-1:111111111111:snapshot:rds:*",
+        "arn:aws:rds:us-east-1:111111111111:cluster-snapshot:rds:*",
+      ]
+      PassExportRole = module.data_export[0].role_arn
+      ExportKeyGrant = module.data_export[0].key_arn
+      CleanUpExports = "${module.data_export[0].bucket_arn}/*"
+    })
+    error_message = "Tables, snapshots and the export set must be this account's and Region's."
+  }
+
+  assert {
+    condition = jsonencode({
+      for statement in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement :
+      statement.Sid => statement.Condition if statement.Effect == "Deny"
+      }) == jsonencode({
+      DenyOptedOutObjects = { StringEqualsIgnoreCase = { "s3:ExistingObjectTag/streamsec:data-scan" = "off" } }
+      DenyOptedOutStores  = { StringEqualsIgnoreCase = { "aws:ResourceTag/streamsec:data-scan" = "off" } }
+    })
+    error_message = "The opt-out tag is streamsec:data-scan = off, on objects and on stores."
+  }
+
+  assert {
+    condition     = module.data_export[0].bucket_name == "streamsec-data-export-111111111111-us-east-1"
+    error_message = "The export bucket must have the name the scanner looks for."
+  }
+
+  assert {
+    condition     = aws_vpc_endpoint.dynamodb[0].route_table_ids == toset([aws_route_table.private[0].id])
+    error_message = "Table scans must reach DynamoDB through a gateway endpoint on the scanner's subnet."
+  }
+
+  assert {
+    condition     = output.data_stores_s3_route == null
+    error_message = "In the module's own VPC there is no S3 route to report: it has the S3 endpoint."
+  }
+}
+
+run "own_subnets_with_an_s3_gateway_route" {
+  command = plan
+
+  variables {
+    scan_data_stores   = true
+    create_scanner_vpc = false
+    vpc_id             = "vpc-scanner"
+    subnet_ids         = ["subnet-private-a"]
+  }
+
+  assert {
+    condition     = length(aws_vpc_endpoint.dynamodb) == 0
+    error_message = "No endpoint may be added to a VPC the module does not own."
+  }
+
+  assert {
+    condition     = output.data_stores_s3_route == "Every subnet reaches S3 through a gateway endpoint."
+    error_message = "A subnet whose route table routes S3's prefix list must be reported as fine."
+  }
+}
+
+run "own_subnets_without_an_s3_gateway_route_are_reported_not_refused" {
+  command = plan
+
+  variables {
+    scan_data_stores   = true
+    create_scanner_vpc = false
+    vpc_id             = "vpc-scanner"
+    subnet_ids         = ["subnet-private-a", "subnet-private-b"]
+  }
+
+  override_data {
+    target = data.aws_route_tables.byo_s3_route["1"]
+    values = { ids = [] }
+  }
+
+  assert {
+    condition     = startswith(output.data_stores_s3_route, "subnet-private-b: sampled S3 data from these subnets crosses the NAT gateway")
+    error_message = "The subnet with no S3 gateway route must be named."
+  }
+}

@@ -308,7 +308,7 @@ locals {
   }
 
   scanner_environment = {
-    for role, task_def_arn in local.scanner_task_def_arn_env : role => [
+    for role, task_def_arn in local.scanner_task_def_arn_env : role => concat([
       { name = "COLLECTOR_TENANT_NAME", value = local.tenant_name },
       { name = "COLLECTOR_CUSTOMER_ID", value = local.customer_id },
       { name = "COLLECTOR_REGION", value = local.region },
@@ -337,7 +337,7 @@ locals {
       { name = "COLLECTOR_ECS_CAPACITY_PROVIDER", value = "FARGATE_SPOT" },
       { name = "COLLECTOR_ECS_RETRY_CPU", value = local.retry_cpu },
       { name = "COLLECTOR_ECS_RETRY_MEMORY", value = local.retry_memory },
-    ]
+    ], local.data_stores_environment)
   }
 
   scanner_container = {

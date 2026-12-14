@@ -55,6 +55,13 @@ variable "scan_kubernetes_volumes" {
   nullable    = false
 }
 
+variable "scan_data_stores" {
+  description = "Sample S3 buckets, DynamoDB tables and RDS databases for sensitive data, read only. Databases are read from exports of their automated snapshots, never restored. Adds a data policy to the task role, an export bucket, role and KMS key, and a DynamoDB gateway endpoint in the module's VPC. Stores tagged streamsec:data-scan = off are skipped."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "workload_kinds" {
   description = "Workloads to scan besides EC2: \"lambda\", \"ecs\", \"lambda,ecs\", or \"\" to disable. Also gates the matching IAM grants."
   type        = string

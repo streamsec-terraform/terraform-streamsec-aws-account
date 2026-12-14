@@ -1,0 +1,143 @@
+################################################################################
+# Data stores (scan_data_stores): read only, databases through snapshot exports
+################################################################################
+
+data "aws_region" "current" {
+  count = var.scan_data_stores ? 1 : 0
+}
+
+locals {
+  account_id = data.aws_caller_identity.current.account_id
+
+  data_export_regions = var.scan_data_stores ? toset(
+    length(var.data_export_regions) > 0 ? var.data_export_regions : [one(data.aws_region.current[*].region)]
+  ) : toset([])
+}
+
+# One per Region, each with its own bucket and key; IAM names carry the Region.
+module "data_export" {
+  source   = "../data-export"
+  for_each = local.data_export_regions
+
+  name             = "streamsec-spoke-data-export"
+  region           = each.key
+  reader_role_arns = [aws_iam_role.this.arn]
+  tags             = var.tags
+}
+
+# The hub's own data policy in ../volume-scanner, for every Region: the export sets
+# are found by name and alias.
+resource "aws_iam_role_policy" "data_stores" {
+  count = var.scan_data_stores ? 1 : 0
+
+  name = "StreamScannerDataStores"
+  role = aws_iam_role.this.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "DataStoresList"
+        Effect = "Allow"
+        Action = [
+          "s3:ListAllMyBuckets",
+          "dynamodb:ListTables",
+          "rds:DescribeDBInstances",
+          "rds:DescribeDBClusters",
+          "rds:DescribeDBSnapshots",
+          "rds:DescribeDBClusterSnapshots",
+          "rds:DescribeExportTasks",
+          "rds:ListTagsForResource",
+        ]
+        Resource = "*"
+      },
+      {
+        Sid    = "S3Read"
+        Effect = "Allow"
+        Action = [
+          "s3:GetBucketLocation",
+          "s3:GetBucketRequestPayment",
+          "s3:GetBucketTagging",
+          "s3:GetInventoryConfiguration",
+          "s3:ListBucket",
+          "s3:GetObject",
+        ]
+        Resource = [
+          "arn:${local.partition}:s3:::*",
+          "arn:${local.partition}:s3:::*/*",
+        ]
+      },
+      {
+        Sid      = "DynamoDBRead"
+        Effect   = "Allow"
+        Action   = ["dynamodb:DescribeTable", "dynamodb:ListTagsOfResource", "dynamodb:Scan"]
+        Resource = "arn:${local.partition}:dynamodb:*:${local.account_id}:table/*"
+      },
+      {
+        Sid      = "DecryptDataStores"
+        Effect   = "Allow"
+        Action   = "kms:Decrypt"
+        Resource = "*"
+        Condition = {
+          StringLike = { "kms:ViaService" = ["s3.*.${local.endpoint_suffix}", "dynamodb.*.${local.endpoint_suffix}"] }
+        }
+      },
+      {
+        Sid    = "ExportAutomatedSnapshots"
+        Effect = "Allow"
+        Action = "rds:StartExportTask"
+        Resource = [
+          "arn:${local.partition}:rds:*:${local.account_id}:snapshot:rds:*",
+          "arn:${local.partition}:rds:*:${local.account_id}:cluster-snapshot:rds:*",
+        ]
+      },
+      {
+        Sid       = "PassExportRole"
+        Effect    = "Allow"
+        Action    = "iam:PassRole"
+        Resource  = "arn:${local.partition}:iam::${local.account_id}:role/streamsec-spoke-data-export-*"
+        Condition = { StringEquals = { "iam:PassedToService" = "rds.amazonaws.com" } }
+      },
+      {
+        Sid      = "ExportKeyGrant"
+        Effect   = "Allow"
+        Action   = ["kms:CreateGrant", "kms:DescribeKey"]
+        Resource = "arn:${local.partition}:kms:*:${local.account_id}:key/*"
+        Condition = {
+          "ForAnyValue:StringEquals" = { "kms:ResourceAliases" = "alias/streamsec-spoke-data-export" }
+          BoolIfExists               = { "kms:GrantIsForAWSResource" = "true" }
+        }
+      },
+      {
+        Sid      = "SourceKeyGrant"
+        Effect   = "Allow"
+        Action   = ["kms:CreateGrant", "kms:DescribeKey"]
+        Resource = "*"
+        Condition = {
+          StringLike   = { "kms:ViaService" = "rds.*.${local.endpoint_suffix}" }
+          BoolIfExists = { "kms:GrantIsForAWSResource" = "true" }
+        }
+      },
+      {
+        Sid      = "CleanUpExports"
+        Effect   = "Allow"
+        Action   = "s3:DeleteObject"
+        Resource = "arn:${local.partition}:s3:::streamsec-spoke-data-export-${local.account_id}-*/*"
+      },
+      {
+        Sid       = "DenyOptedOutObjects"
+        Effect    = "Deny"
+        Action    = "s3:GetObject"
+        Resource  = "arn:${local.partition}:s3:::*/*"
+        Condition = { StringEqualsIgnoreCase = { "s3:ExistingObjectTag/streamsec:data-scan" = "off" } }
+      },
+      {
+        Sid       = "DenyOptedOutStores"
+        Effect    = "Deny"
+        Action    = ["s3:GetObject", "s3:ListBucket", "dynamodb:Scan", "rds:StartExportTask"]
+        Resource  = "*"
+        Condition = { StringEqualsIgnoreCase = { "aws:ResourceTag/streamsec:data-scan" = "off" } }
+      },
+    ]
+  })
+}

@@ -1,0 +1,24 @@
+variable "name" {
+  description = "Name of the export set: the role is <name>-<region>, the bucket <name>-<account id>-<region>, the key alias alias/<name>. The scanner finds them by these names."
+  type        = string
+  nullable    = false
+}
+
+variable "region" {
+  description = "Region of the bucket and the key."
+  type        = string
+  nullable    = false
+}
+
+variable "reader_role_arns" {
+  description = "Roles that may read the exports, besides the export role itself."
+  type        = list(string)
+  nullable    = false
+}
+
+variable "tags" {
+  description = "A map of additional tags to add to the created resources"
+  type        = map(string)
+  default     = {}
+  nullable    = false
+}

@@ -1,0 +1,177 @@
+# NOTE: `terraform test` on this file needs Terraform >= 1.7 (mock_provider),
+# stricter than the module's own required_version. Plan/apply is unaffected.
+
+# Mocks as in access.tftest.hcl, plus the export set's ARNs.
+mock_provider "aws" {
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::444455556666:role/StreamScannerSpokeRole" }
+  }
+  mock_resource "aws_kms_key" {
+    defaults = {
+      arn    = "arn:aws:kms:eu-west-1:444455556666:key/export"
+      key_id = "export"
+    }
+  }
+  mock_resource "aws_s3_bucket" {
+    defaults = { arn = "arn:aws:s3:::streamsec-spoke-data-export-444455556666-eu-west-1" }
+  }
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "444455556666" }
+  }
+  # The rest serve the runs of ../volume-scanner, the hub this role trusts.
+  mock_data "aws_region" {
+    defaults = { region = "eu-west-1" }
+  }
+  mock_data "aws_ecs_clusters" {
+    defaults = { cluster_arns = [] }
+  }
+  mock_data "aws_vpc_endpoint_service" {
+    defaults = {
+      service_name       = "com.amazonaws.eu-west-1.resolved"
+      availability_zones = ["eu-west-1a"]
+    }
+  }
+  mock_data "aws_availability_zones" {
+    defaults = { names = ["eu-west-1a"] }
+  }
+}
+
+mock_provider "streamsec" {
+  mock_data "streamsec_aws_scanner_hub_access" {
+    defaults = {
+      hub_cloud_account_id       = "111122223333"
+      role_name                  = "StreamScannerSpokeRole"
+      external_id                = "EXTID123"
+      trusted_role_name_patterns = ["streamsec-scanner-*", "*streamsec-ebs-scanner-tf-*"]
+    }
+  }
+  mock_data "streamsec_host" {
+    defaults = { url = "https://acme.streamsec.io" }
+  }
+  mock_data "streamsec_aws_account" {
+    defaults = {
+      id                         = "stream-hub-1"
+      cloud_account_id           = "111122223333"
+      streamsec_collection_token = "collection-token"
+    }
+  }
+}
+
+variables {
+  hub_account_id = "stream-hub-1"
+}
+
+run "data_stores_are_off_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(module.data_export) == 0 && length(aws_iam_role_policy.data_stores) == 0
+    error_message = "With scan_data_stores unset, nothing of the data-store scan may be created."
+  }
+}
+
+# apply: the role's id, which the policy names, is known only then.
+run "data_stores_on_export_in_the_providers_region" {
+  command = apply
+
+  variables {
+    scan_data_stores = true
+  }
+
+  assert {
+    condition     = keys(module.data_export) == ["eu-west-1"]
+    error_message = "With no data_export_regions, the export set goes in the provider's Region."
+  }
+
+  assert {
+    condition     = module.data_export["eu-west-1"].bucket_name == "streamsec-spoke-data-export-444455556666-eu-west-1"
+    error_message = "The export bucket must have the spoke name the scanner looks for."
+  }
+
+  assert {
+    condition     = aws_iam_role_policy.data_stores[0].role == aws_iam_role.this.id
+    error_message = "The data policy goes on the role the hub assumes."
+  }
+
+  # The hub's statements (../volume-scanner/tests/data_stores.tftest.hcl), for every Region.
+  assert {
+    condition = jsonencode({
+      for statement in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement :
+      statement.Sid => [statement.Effect, statement.Action, statement.Resource]
+      }) == jsonencode({
+      DataStoresList = ["Allow", [
+        "s3:ListAllMyBuckets", "dynamodb:ListTables", "rds:DescribeDBInstances", "rds:DescribeDBClusters",
+        "rds:DescribeDBSnapshots", "rds:DescribeDBClusterSnapshots", "rds:DescribeExportTasks", "rds:ListTagsForResource",
+      ], "*"]
+      S3Read = ["Allow", [
+        "s3:GetBucketLocation", "s3:GetBucketRequestPayment", "s3:GetBucketTagging",
+        "s3:GetInventoryConfiguration", "s3:ListBucket", "s3:GetObject",
+      ], ["arn:aws:s3:::*", "arn:aws:s3:::*/*"]]
+      DynamoDBRead      = ["Allow", ["dynamodb:DescribeTable", "dynamodb:ListTagsOfResource", "dynamodb:Scan"], "arn:aws:dynamodb:*:444455556666:table/*"]
+      DecryptDataStores = ["Allow", "kms:Decrypt", "*"]
+      ExportAutomatedSnapshots = ["Allow", "rds:StartExportTask", [
+        "arn:aws:rds:*:444455556666:snapshot:rds:*",
+        "arn:aws:rds:*:444455556666:cluster-snapshot:rds:*",
+      ]]
+      PassExportRole      = ["Allow", "iam:PassRole", "arn:aws:iam::444455556666:role/streamsec-spoke-data-export-*"]
+      ExportKeyGrant      = ["Allow", ["kms:CreateGrant", "kms:DescribeKey"], "arn:aws:kms:*:444455556666:key/*"]
+      SourceKeyGrant      = ["Allow", ["kms:CreateGrant", "kms:DescribeKey"], "*"]
+      CleanUpExports      = ["Allow", "s3:DeleteObject", "arn:aws:s3:::streamsec-spoke-data-export-444455556666-*/*"]
+      DenyOptedOutObjects = ["Deny", "s3:GetObject", "arn:aws:s3:::*/*"]
+      DenyOptedOutStores  = ["Deny", ["s3:GetObject", "s3:ListBucket", "dynamodb:Scan", "rds:StartExportTask"], "*"]
+    })
+    error_message = "The spoke data policy changed."
+  }
+
+  assert {
+    condition = jsonencode({
+      for statement in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement :
+      statement.Sid => statement.Condition
+      if contains(["DecryptDataStores", "ExportKeyGrant", "SourceKeyGrant", "DenyOptedOutObjects", "DenyOptedOutStores"], statement.Sid)
+      }) == jsonencode({
+      DecryptDataStores = { StringLike = { "kms:ViaService" = ["s3.*.amazonaws.com", "dynamodb.*.amazonaws.com"] } }
+      ExportKeyGrant = {
+        "ForAnyValue:StringEquals" = { "kms:ResourceAliases" = "alias/streamsec-spoke-data-export" }
+        BoolIfExists               = { "kms:GrantIsForAWSResource" = "true" }
+      }
+      SourceKeyGrant = {
+        StringLike   = { "kms:ViaService" = "rds.*.amazonaws.com" }
+        BoolIfExists = { "kms:GrantIsForAWSResource" = "true" }
+      }
+      DenyOptedOutObjects = { StringEqualsIgnoreCase = { "s3:ExistingObjectTag/streamsec:data-scan" = "off" } }
+      DenyOptedOutStores  = { StringEqualsIgnoreCase = { "aws:ResourceTag/streamsec:data-scan" = "off" } }
+    })
+    error_message = "Keys only through S3, DynamoDB and RDS, export keys by alias, and the streamsec:data-scan = off opt-out."
+  }
+}
+
+run "data_stores_on_export_in_each_listed_region" {
+  command = plan
+
+  variables {
+    scan_data_stores    = true
+    data_export_regions = ["us-east-1", "eu-central-1"]
+  }
+
+  assert {
+    condition = jsonencode({ for region, set in module.data_export : region => set.bucket_name }) == jsonencode({
+      "eu-central-1" = "streamsec-spoke-data-export-444455556666-eu-central-1"
+      "us-east-1"    = "streamsec-spoke-data-export-444455556666-us-east-1"
+    })
+    error_message = "Each listed Region gets its own export set, and only those."
+  }
+}
+
+run "a_bad_export_region_is_refused" {
+  command = plan
+
+  variables {
+    scan_data_stores    = true
+    data_export_regions = ["Europe"]
+  }
+
+  expect_failures = [var.data_export_regions]
+}
