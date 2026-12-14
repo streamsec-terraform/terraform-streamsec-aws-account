@@ -136,7 +136,8 @@ run "data_stores_on_export_in_the_providers_region" {
       PassExportRole      = ["Allow", "iam:PassRole", "arn:aws:iam::444455556666:role/streamsec-spoke-data-export-*"]
       ExportKeyGrant      = ["Allow", "kms:CreateGrant", "arn:aws:kms:*:444455556666:key/*"]
       ExportKeyDescribe   = ["Allow", "kms:DescribeKey", "arn:aws:kms:*:444455556666:key/*"]
-      SourceKeyGrant      = ["Allow", ["kms:CreateGrant", "kms:DescribeKey"], "*"]
+      SourceKeyGrant      = ["Allow", "kms:CreateGrant", "arn:aws:kms:*:444455556666:key/*"]
+      SourceKeyDescribe   = ["Allow", "kms:DescribeKey", "arn:aws:kms:*:444455556666:key/*"]
       CleanUpExports      = ["Allow", "s3:DeleteObject", "arn:aws:s3:::streamsec-spoke-data-export-444455556666-*/*"]
       DenyOptedOutObjects = ["Deny", "s3:GetObject", "arn:aws:s3:::*/*"]
       DenyOptedOutStores  = ["Deny", ["s3:GetObject", "s3:ListBucket", "dynamodb:Scan", "rds:StartExportTask"], "*"]
@@ -159,9 +160,16 @@ run "data_stores_on_export_in_the_providers_region" {
       }
       ExportKeyDescribe = { "ForAnyValue:StringEquals" = { "kms:ResourceAliases" = "alias/streamsec-spoke-data-export" } }
       SourceKeyGrant = {
-        StringLike   = { "kms:ViaService" = "rds.*.amazonaws.com" }
-        BoolIfExists = { "kms:GrantIsForAWSResource" = "true" }
+        StringLike = { "kms:ViaService" = "rds.*.amazonaws.com" }
+        Bool       = { "kms:GrantIsForAWSResource" = "true" }
+        "ForAllValues:StringEquals" = {
+          "kms:GrantOperations" = [
+            "Decrypt", "Encrypt", "GenerateDataKey", "GenerateDataKeyWithoutPlaintext",
+            "ReEncryptFrom", "ReEncryptTo", "CreateGrant", "RetireGrant", "DescribeKey",
+          ]
+        }
       }
+      SourceKeyDescribe   = { StringLike = { "kms:ViaService" = "rds.*.amazonaws.com" } }
       DenyOptedOutObjects = { StringEqualsIgnoreCase = { "s3:ExistingObjectTag/streamsec:data-scan" = "off" } }
       DenyOptedOutStores  = { StringEqualsIgnoreCase = { "aws:ResourceTag/streamsec:data-scan" = "off" } }
     })

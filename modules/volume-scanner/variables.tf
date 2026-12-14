@@ -62,6 +62,20 @@ variable "scan_data_stores" {
   nullable    = false
 }
 
+variable "data_exclusions" {
+  description = "With scan_data_stores: buckets, tables and databases never to read, by name, wildcard (* or ?), 12-digit account ID or ARN. Denied to the data task role in IAM, so the scanner reports them as unreadable. At most 40, each up to 128 characters."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition = length(var.data_exclusions) <= 40 && alltrue([
+      for e in var.data_exclusions : can(regex("^[A-Za-z0-9_.:/*?+=,@-]{1,128}$", e))
+    ])
+    error_message = "data_exclusions takes at most 40 names, wildcards, account IDs or ARNs of up to 128 characters: letters, digits and _ . : / * ? + = , @ - only."
+  }
+}
+
 variable "workload_kinds" {
   description = "Workloads to scan besides EC2: \"lambda\", \"ecs\", \"lambda,ecs\", or \"\" to disable. Also gates the matching IAM grants."
   type        = string

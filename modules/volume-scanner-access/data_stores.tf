@@ -150,15 +150,29 @@ resource "aws_iam_role_policy" "data_stores" {
         Resource  = "arn:${local.partition}:kms:*:${local.account_id}:key/*"
         Condition = { "ForAnyValue:StringEquals" = { "kms:ResourceAliases" = "alias/streamsec-spoke-data-export" } }
       },
+      # A snapshot's own key: through RDS, for an AWS resource, this account's keys, the export's operations.
       {
         Sid      = "SourceKeyGrant"
         Effect   = "Allow"
-        Action   = ["kms:CreateGrant", "kms:DescribeKey"]
-        Resource = "*"
+        Action   = "kms:CreateGrant"
+        Resource = "arn:${local.partition}:kms:*:${local.account_id}:key/*"
         Condition = {
-          StringLike   = { "kms:ViaService" = "rds.*.${local.endpoint_suffix}" }
-          BoolIfExists = { "kms:GrantIsForAWSResource" = "true" }
+          StringLike = { "kms:ViaService" = "rds.*.${local.endpoint_suffix}" }
+          Bool       = { "kms:GrantIsForAWSResource" = "true" }
+          "ForAllValues:StringEquals" = {
+            "kms:GrantOperations" = [
+              "Decrypt", "Encrypt", "GenerateDataKey", "GenerateDataKeyWithoutPlaintext",
+              "ReEncryptFrom", "ReEncryptTo", "CreateGrant", "RetireGrant", "DescribeKey",
+            ]
+          }
         }
+      },
+      {
+        Sid       = "SourceKeyDescribe"
+        Effect    = "Allow"
+        Action    = "kms:DescribeKey"
+        Resource  = "arn:${local.partition}:kms:*:${local.account_id}:key/*"
+        Condition = { StringLike = { "kms:ViaService" = "rds.*.${local.endpoint_suffix}" } }
       },
       {
         Sid      = "CleanUpExports"

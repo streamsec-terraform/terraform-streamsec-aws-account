@@ -38,6 +38,93 @@ locals {
     ]
   })
 
+  # data_exclusions as Deny statements on the data task role.
+  exclusion_accounts = [for e in var.data_exclusions : e if can(regex("^[0-9]{12}$", e))]
+  exclusion_names    = [for e in var.data_exclusions : e if !startswith(e, "arn:") && !contains(local.exclusion_accounts, e)]
+  exclusion_arns = [
+    for e in var.data_exclusions : {
+      arn      = e
+      service  = split(":", e)[2]
+      resource = join(":", slice(split(":", e), 5, length(split(":", e))))
+    } if startswith(e, "arn:") && length(split(":", e)) >= 6
+  ]
+  # An automated snapshot is rds:<id>-YYYY-MM-DD-HH-MM, so a database's name can't match another's.
+  rds_automated_suffix = "-????-??-??-??-??"
+  exclusion_resources = {
+    DenyExcludedBuckets = concat(
+      [for n in local.exclusion_names : "arn:${local.partition}:s3:::${n}"],
+      [for a in local.exclusion_arns : a.arn if a.service == "s3" && !strcontains(a.resource, "/")],
+    )
+    # A wildcard would match keys in other buckets too, so a pattern's objects are left to the bucket deny.
+    DenyExcludedObjects = concat(
+      [for n in local.exclusion_names : "arn:${local.partition}:s3:::${n}/*" if !can(regex("[*?]", n))],
+      [for a in local.exclusion_arns : "${a.arn}/*" if a.service == "s3" && !can(regex("[/*?]", a.resource))],
+      [for a in local.exclusion_arns : a.arn if a.service == "s3" && strcontains(a.resource, "/")],
+    )
+    DenyExcludedTables = concat(
+      [for n in local.exclusion_names : "arn:${local.partition}:dynamodb:*:*:table/${n}"],
+      [for a in local.exclusion_arns : a.arn if a.service == "dynamodb"],
+    )
+    DenyExcludedSnapshots = concat(
+      [for n in local.exclusion_names : "arn:${local.partition}:rds:*:*:*snapshot:rds:${n}${local.rds_automated_suffix}"],
+      [
+        for a in local.exclusion_arns : join(":", concat(slice(split(":", a.arn), 0, 5), [
+          "${startswith(a.resource, "db:") ? "snapshot" : "cluster-snapshot"}:rds:${split(":", a.resource)[1]}${local.rds_automated_suffix}"
+        ])) if a.service == "rds" && can(regex("^(db|cluster):.+$", a.resource))
+      ],
+    )
+    DenyExcludedAccountBuckets = local.exclusion_accounts
+    DenyExcludedAccounts = flatten([
+      for id in local.exclusion_accounts : [
+        "arn:${local.partition}:dynamodb:*:${id}:*",
+        "arn:${local.partition}:rds:*:${id}:*",
+        "arn:${local.partition}:iam::${id}:role/*",
+      ]
+    ])
+    DenyExcludedArns = concat(
+      [for e in var.data_exclusions : e if startswith(e, "arn:") && length(split(":", e)) < 6],
+      [
+        for a in local.exclusion_arns : a.arn
+        if !contains(["s3", "dynamodb"], a.service) && !(a.service == "rds" && can(regex("^(db|cluster):.+$", a.resource)))
+      ],
+    )
+  }
+  exclusion_actions = {
+    DenyExcludedBuckets        = ["s3:ListBucket", "s3:GetBucket*", "s3:GetInventoryConfiguration"]
+    DenyExcludedObjects        = ["s3:GetObject"]
+    DenyExcludedTables         = ["dynamodb:Scan", "dynamodb:DescribeTable", "dynamodb:ListTagsOfResource"]
+    DenyExcludedSnapshots      = ["rds:StartExportTask"]
+    DenyExcludedAccountBuckets = ["s3:ListBucket", "s3:GetBucket*", "s3:GetInventoryConfiguration", "s3:GetObject"]
+    DenyExcludedAccounts       = ["dynamodb:Scan", "dynamodb:DescribeTable", "rds:StartExportTask", "sts:AssumeRole"]
+    DenyExcludedArns           = ["s3:ListBucket", "s3:GetObject", "dynamodb:Scan", "rds:StartExportTask", "sts:AssumeRole"]
+  }
+  # 24 values of at most 128 characters plus their ARN fit a managed policy's 6,144.
+  exclusion_chunks = chunklist(flatten([
+    for sid in keys(local.exclusion_actions) : [for value in local.exclusion_resources[sid] : { sid = sid, value = value }]
+  ]), 24)
+  # A condition can't be null in IAM, so the account statement is built apart.
+  exclusion_policies = [
+    for chunk in local.exclusion_chunks : concat(
+      [
+        for sid in distinct([for item in chunk : item.sid]) : {
+          Sid      = sid
+          Effect   = "Deny"
+          Action   = local.exclusion_actions[sid]
+          Resource = [for item in chunk : item.value if item.sid == sid]
+        } if sid != "DenyExcludedAccountBuckets"
+      ],
+      [
+        for sid in distinct([for item in chunk : item.sid]) : {
+          Sid       = sid
+          Effect    = "Deny"
+          Action    = local.exclusion_actions[sid]
+          Resource  = "*"
+          Condition = { StringEquals = { "s3:ResourceAccount" = [for item in chunk : item.value if item.sid == sid] } }
+        } if sid == "DenyExcludedAccountBuckets"
+      ],
+    )
+  ]
+
   data_stores_network = var.scan_data_stores && var.create_scanner_vpc
   check_s3_route      = var.scan_data_stores && local.byo_validate
 }
@@ -219,15 +306,29 @@ resource "aws_iam_role_policy" "data_stores" {
         Action   = "kms:DescribeKey"
         Resource = module.data_export[0].key_arn
       },
+      # A snapshot's own key: through RDS, for an AWS resource, this account's keys, the export's operations.
       {
         Sid      = "SourceKeyGrant"
         Effect   = "Allow"
-        Action   = ["kms:CreateGrant", "kms:DescribeKey"]
-        Resource = "*"
+        Action   = "kms:CreateGrant"
+        Resource = "arn:${local.partition}:kms:${local.region}:${local.account_id}:key/*"
         Condition = {
           StringEquals = { "kms:ViaService" = "rds.${local.region}.${local.kms_endpoint_suffix}" }
-          BoolIfExists = { "kms:GrantIsForAWSResource" = "true" }
+          Bool         = { "kms:GrantIsForAWSResource" = "true" }
+          "ForAllValues:StringEquals" = {
+            "kms:GrantOperations" = [
+              "Decrypt", "Encrypt", "GenerateDataKey", "GenerateDataKeyWithoutPlaintext",
+              "ReEncryptFrom", "ReEncryptTo", "CreateGrant", "RetireGrant", "DescribeKey",
+            ]
+          }
         }
+      },
+      {
+        Sid       = "SourceKeyDescribe"
+        Effect    = "Allow"
+        Action    = "kms:DescribeKey"
+        Resource  = "arn:${local.partition}:kms:${local.region}:${local.account_id}:key/*"
+        Condition = { StringEquals = { "kms:ViaService" = "rds.${local.region}.${local.kms_endpoint_suffix}" } }
       },
       {
         Sid      = "CleanUpExports"
@@ -253,6 +354,22 @@ resource "aws_iam_role_policy" "data_stores" {
       },
     ]
   })
+}
+
+# data_exclusions, denied in managed policies: the role's inline policies share 10,240 characters.
+resource "aws_iam_policy" "data_exclusions" {
+  count = var.scan_data_stores ? length(local.exclusion_policies) : 0
+
+  name   = "${local.regional_name}-data-exclusions-${count.index + 1}"
+  policy = jsonencode({ Version = "2012-10-17", Statement = local.exclusion_policies[count.index] })
+  tags   = local.tags
+}
+
+resource "aws_iam_role_policy_attachment" "data_exclusions" {
+  count = length(aws_iam_policy.data_exclusions)
+
+  role       = aws_iam_role.data_task[0].name
+  policy_arn = aws_iam_policy.data_exclusions[count.index].arn
 }
 
 # Table scans stay off the NAT gateway. Only in the VPC this module creates.

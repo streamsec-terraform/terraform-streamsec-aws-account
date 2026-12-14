@@ -253,7 +253,8 @@ run "data_stores_on" {
       PassExportRole           = ["Allow", "iam:PassRole"]
       ExportKeyGrant           = ["Allow", "kms:CreateGrant"]
       ExportKeyDescribe        = ["Allow", "kms:DescribeKey"]
-      SourceKeyGrant           = ["Allow", ["kms:CreateGrant", "kms:DescribeKey"]]
+      SourceKeyGrant           = ["Allow", "kms:CreateGrant"]
+      SourceKeyDescribe        = ["Allow", "kms:DescribeKey"]
       CleanUpExports           = ["Allow", "s3:DeleteObject"]
       DenyOptedOutObjects      = ["Deny", "s3:GetObject"]
       DenyOptedOutStores       = ["Deny", ["s3:GetObject", "s3:ListBucket", "dynamodb:Scan", "rds:StartExportTask"]]
@@ -317,6 +318,79 @@ run "data_stores_on" {
     condition     = output.data_stores_s3_route == null
     error_message = "In the module's own VPC there is no S3 route to report: it has the S3 endpoint."
   }
+}
+
+run "data_exclusions_are_denied_to_the_data_task_role" {
+  command = plan
+
+  variables {
+    scan_data_stores = true
+    data_exclusions  = ["*logs*", "prod", "123456789012", "arn:aws:rds:us-east-1:111111111111:db:pg", "arn:aws:s3:::x"]
+  }
+
+  assert {
+    condition     = length(aws_iam_policy.data_exclusions) == 1 && aws_iam_role_policy_attachment.data_exclusions[0].role == aws_iam_role.data_task[0].name
+    error_message = "The exclusions must be one managed policy on the data task role."
+  }
+
+  assert {
+    condition = alltrue([for s in jsondecode(aws_iam_policy.data_exclusions[0].policy).Statement : s.Effect == "Deny"]) && {
+      for s in jsondecode(aws_iam_policy.data_exclusions[0].policy).Statement : s.Sid => s.Resource if s.Sid != "DenyExcludedAccountBuckets"
+      } == {
+      DenyExcludedBuckets   = ["arn:aws:s3:::*logs*", "arn:aws:s3:::prod", "arn:aws:s3:::x"]
+      DenyExcludedObjects   = ["arn:aws:s3:::prod/*", "arn:aws:s3:::x/*"]
+      DenyExcludedTables    = ["arn:aws:dynamodb:*:*:table/*logs*", "arn:aws:dynamodb:*:*:table/prod"]
+      DenyExcludedSnapshots = ["arn:aws:rds:*:*:*snapshot:rds:*logs*-????-??-??-??-??", "arn:aws:rds:*:*:*snapshot:rds:prod-????-??-??-??-??", "arn:aws:rds:us-east-1:111111111111:snapshot:rds:pg-????-??-??-??-??"]
+      DenyExcludedAccounts  = ["arn:aws:dynamodb:*:123456789012:*", "arn:aws:rds:*:123456789012:*", "arn:aws:iam::123456789012:role/*"]
+    }
+    error_message = "Each exclusion must be denied as its bucket, objects, table, snapshots or account; a wildcard's objects are left to the bucket deny."
+  }
+
+  assert {
+    condition = [
+      for s in jsondecode(aws_iam_policy.data_exclusions[0].policy).Statement : s.Condition if s.Sid == "DenyExcludedAccountBuckets"
+    ] == [{ StringEquals = { "s3:ResourceAccount" = ["123456789012"] } }]
+    error_message = "An excluded account's buckets must be denied by the bucket's account."
+  }
+}
+
+run "data_exclusions_fit_their_policies_and_need_data_stores" {
+  command = plan
+
+  variables {
+    scan_data_stores = true
+    data_exclusions  = [for i in range(40) : format("%03d%s", i, join("", [for j in range(125) : "a"]))]
+  }
+
+  assert {
+    # IAM counts the policy with the partition resolved; aws-us-gov is 7 characters longer.
+    condition     = alltrue([for p in aws_iam_policy.data_exclusions : length(p.policy) + 7 * 24 <= 6144]) && length(aws_iam_policy.data_exclusions) <= 8
+    error_message = "Every exclusion policy must fit a managed policy, and the role's attachments stay under its quota."
+  }
+}
+
+run "data_exclusions_without_data_stores_add_nothing" {
+  command = plan
+
+  variables {
+    data_exclusions = ["prod"]
+  }
+
+  assert {
+    condition     = length(aws_iam_policy.data_exclusions) == 0
+    error_message = "Without scan_data_stores there is no data task role to deny anything to."
+  }
+}
+
+run "data_exclusions_refuse_what_iam_cant_hold" {
+  command = plan
+
+  variables {
+    scan_data_stores = true
+    data_exclusions  = ["a'b"]
+  }
+
+  expect_failures = [var.data_exclusions]
 }
 
 run "own_subnets_with_an_s3_gateway_route" {
