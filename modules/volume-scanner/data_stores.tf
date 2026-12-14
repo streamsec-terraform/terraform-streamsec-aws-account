@@ -61,15 +61,19 @@ locals {
       [for a in local.exclusion_arns : "${a.arn}/*" if a.service == "s3" && !can(regex("[/*?]", a.resource))],
       [for a in local.exclusion_arns : a.arn if a.service == "s3" && strcontains(a.resource, "/")],
     )
-    DenyExcludedTables = concat(
-      [for n in local.exclusion_names : "arn:${local.partition}:dynamodb:*:*:table/${n}"],
-      [for a in local.exclusion_arns : a.arn if a.service == "dynamodb"],
-    )
+    # A Scan of an index is authorized on table/<name>/index/<index>; a trailing * already covers it.
+    DenyExcludedTables = flatten([
+      for t in concat(
+        [for n in local.exclusion_names : "arn:${local.partition}:dynamodb:*:*:table/${n}"],
+        [for a in local.exclusion_arns : a.arn if a.service == "dynamodb"],
+      ) : endswith(t, "*") ? [t] : [t, "${t}/*"]
+    ])
+    # RDS keeps identifiers in lower case, and IAM matches case-sensitively.
     DenyExcludedSnapshots = concat(
-      [for n in local.exclusion_names : "arn:${local.partition}:rds:*:*:*snapshot:rds:${n}${local.rds_automated_suffix}"],
+      [for n in local.exclusion_names : "arn:${local.partition}:rds:*:*:*snapshot:rds:${lower(n)}${local.rds_automated_suffix}"],
       [
         for a in local.exclusion_arns : join(":", concat(slice(split(":", a.arn), 0, 5), [
-          "${startswith(a.resource, "db:") ? "snapshot" : "cluster-snapshot"}:rds:${split(":", a.resource)[1]}${local.rds_automated_suffix}"
+          "${startswith(a.resource, "db:") ? "snapshot" : "cluster-snapshot"}:rds:${lower(split(":", a.resource)[1])}${local.rds_automated_suffix}"
         ])) if a.service == "rds" && can(regex("^(db|cluster):.+$", a.resource))
       ],
     )
@@ -98,10 +102,10 @@ locals {
     DenyExcludedAccounts       = ["dynamodb:Scan", "dynamodb:DescribeTable", "rds:StartExportTask", "sts:AssumeRole"]
     DenyExcludedArns           = ["s3:ListBucket", "s3:GetObject", "dynamodb:Scan", "rds:StartExportTask", "sts:AssumeRole"]
   }
-  # 24 values of at most 128 characters plus their ARN fit a managed policy's 6,144.
+  # 25 values of at most 128 characters plus their ARN fit a managed policy's 6,144.
   exclusion_chunks = chunklist(flatten([
     for sid in keys(local.exclusion_actions) : [for value in local.exclusion_resources[sid] : { sid = sid, value = value }]
-  ]), 24)
+  ]), 25)
   # A condition can't be null in IAM, so the account statement is built apart.
   exclusion_policies = [
     for chunk in local.exclusion_chunks : concat(

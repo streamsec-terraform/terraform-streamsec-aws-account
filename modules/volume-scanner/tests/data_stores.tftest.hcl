@@ -325,7 +325,7 @@ run "data_exclusions_are_denied_to_the_data_task_role" {
 
   variables {
     scan_data_stores = true
-    data_exclusions  = ["*logs*", "prod", "123456789012", "arn:aws:rds:us-east-1:111111111111:db:pg", "arn:aws:s3:::x"]
+    data_exclusions  = ["*logs*", "Prod", "123456789012", "arn:aws:rds:us-east-1:111111111111:db:PG", "arn:aws:s3:::x"]
   }
 
   assert {
@@ -337,13 +337,13 @@ run "data_exclusions_are_denied_to_the_data_task_role" {
     condition = alltrue([for s in jsondecode(aws_iam_policy.data_exclusions[0].policy).Statement : s.Effect == "Deny"]) && {
       for s in jsondecode(aws_iam_policy.data_exclusions[0].policy).Statement : s.Sid => s.Resource if s.Sid != "DenyExcludedAccountBuckets"
       } == {
-      DenyExcludedBuckets   = ["arn:aws:s3:::*logs*", "arn:aws:s3:::prod", "arn:aws:s3:::x"]
-      DenyExcludedObjects   = ["arn:aws:s3:::prod/*", "arn:aws:s3:::x/*"]
-      DenyExcludedTables    = ["arn:aws:dynamodb:*:*:table/*logs*", "arn:aws:dynamodb:*:*:table/prod"]
+      DenyExcludedBuckets   = ["arn:aws:s3:::*logs*", "arn:aws:s3:::Prod", "arn:aws:s3:::x"]
+      DenyExcludedObjects   = ["arn:aws:s3:::Prod/*", "arn:aws:s3:::x/*"]
+      DenyExcludedTables    = ["arn:aws:dynamodb:*:*:table/*logs*", "arn:aws:dynamodb:*:*:table/Prod", "arn:aws:dynamodb:*:*:table/Prod/*"]
       DenyExcludedSnapshots = ["arn:aws:rds:*:*:*snapshot:rds:*logs*-????-??-??-??-??", "arn:aws:rds:*:*:*snapshot:rds:prod-????-??-??-??-??", "arn:aws:rds:us-east-1:111111111111:snapshot:rds:pg-????-??-??-??-??"]
       DenyExcludedAccounts  = ["arn:aws:dynamodb:*:123456789012:*", "arn:aws:rds:*:123456789012:*", "arn:aws:iam::123456789012:role/*"]
     }
-    error_message = "Each exclusion must be denied as its bucket, objects, table, snapshots or account; a wildcard's objects are left to the bucket deny."
+    error_message = "Each exclusion must be denied as its bucket, objects, table, snapshots or account; a wildcard's objects are left to the bucket deny; a table's indexes are denied with it; snapshot ids are lower case."
   }
 
   assert {
@@ -364,7 +364,7 @@ run "data_exclusions_fit_their_policies_and_need_data_stores" {
 
   assert {
     # IAM counts the policy with the partition resolved; aws-us-gov is 7 characters longer.
-    condition     = alltrue([for p in aws_iam_policy.data_exclusions : length(p.policy) + 7 * 24 <= 6144]) && length(aws_iam_policy.data_exclusions) <= 8
+    condition     = alltrue([for p in aws_iam_policy.data_exclusions : length(p.policy) + 7 * 25 <= 6144]) && length(aws_iam_policy.data_exclusions) <= 8
     error_message = "Every exclusion policy must fit a managed policy, and the role's attachments stay under its quota."
   }
 }
