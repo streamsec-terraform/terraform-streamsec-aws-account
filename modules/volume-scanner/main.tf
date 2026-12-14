@@ -511,6 +511,7 @@ resource "aws_cloudwatch_event_target" "daily" {
     # With scan_data_stores: the data policy, the export set and the DynamoDB endpoint.
     aws_iam_role_policy.data_stores,
     aws_iam_role_policy.data_plan,
+    aws_iam_role_policy.data_task_spokes,
     aws_iam_role_policy.orchestrator_scan,
     module.data_export,
     aws_vpc_endpoint.dynamodb,
