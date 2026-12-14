@@ -36,6 +36,14 @@ resource "streamsec_aws_log_source" "this" {
   topic_arn       = var.topic_arn
   eks_audit_files = var.eks_audit_files
   retry_token     = var.retry_token
+
+  lifecycle {
+    precondition {
+      # Without a key the KMS grant would have no key_id (for example a bucket with SSE-S3).
+      condition     = var.kms_key_account_id == null || var.kms_key_arn != null
+      error_message = "kms_key_account_id needs kms_key_arn."
+    }
+  }
 }
 
 locals {
