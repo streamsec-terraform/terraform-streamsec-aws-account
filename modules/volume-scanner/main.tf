@@ -369,8 +369,7 @@ resource "aws_ecs_task_definition" "worker" {
   network_mode             = "awsvpc"
   requires_compatibilities = ["FARGATE"]
   execution_role_arn       = aws_iam_role.execution.arn
-  # With scan_data_stores, the worker role: no fan-out, so a worker can't start a data child.
-  task_role_arn = coalesce(one(aws_iam_role.worker[*].arn), aws_iam_role.task.arn)
+  task_role_arn            = aws_iam_role.task.arn
 
   ephemeral_storage {
     size_in_gib = var.ephemeral_storage_size_gib
@@ -439,7 +438,8 @@ resource "aws_ecs_task_definition" "this" {
   network_mode             = "awsvpc"
   requires_compatibilities = ["FARGATE"]
   execution_role_arn       = aws_iam_role.execution.arn
-  task_role_arn            = aws_iam_role.task.arn
+  # With scan_data_stores, its own role, so workers can't start a data child.
+  task_role_arn = coalesce(one(aws_iam_role.orchestrator[*].arn), aws_iam_role.task.arn)
 
   container_definitions = jsonencode([merge(local.scanner_container, {
     environment = local.scanner_environment["orchestrator"]
@@ -511,7 +511,7 @@ resource "aws_cloudwatch_event_target" "daily" {
     # With scan_data_stores: the data policy, the export set and the DynamoDB endpoint.
     aws_iam_role_policy.data_stores,
     aws_iam_role_policy.data_plan,
-    aws_iam_role_policy.worker,
+    aws_iam_role_policy.orchestrator_scan,
     module.data_export,
     aws_vpc_endpoint.dynamodb,
   ]

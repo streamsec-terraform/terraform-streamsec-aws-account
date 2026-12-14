@@ -12,18 +12,18 @@ locals {
     ] : pair if var.scan_data_stores
   ]
 
-  # Added to the orchestrator's policy: the roles its children run as.
+  # Added to the orchestrator's policy.
   pass_data_task_role_statement = [
-    for arns in [concat(aws_iam_role.worker[*].arn, aws_iam_role.data_task[*].arn)] : {
-      Sid       = "PassChildRoles"
+    for arn in aws_iam_role.data_task[*].arn : {
+      Sid       = "PassDataTaskRole"
       Effect    = "Allow"
       Action    = "iam:PassRole"
-      Resource  = arns
+      Resource  = arn
       Condition = { StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" } }
-    } if var.scan_data_stores
+    }
   ]
 
-  # The worker and data roles: ECS tasks of this account only.
+  # The orchestrator and data roles: ECS tasks of this account only.
   ecs_task_trust = jsonencode({
     Version = "2012-10-17"
     Statement = [
@@ -52,21 +52,21 @@ module "data_export" {
   tags             = local.tags
 }
 
-# Volume children run as this role: the task role's scan policy, without the orchestrator's
-# fan-out or bucket listing. Spoke roles trust its name, as the task role's.
-resource "aws_iam_role" "worker" {
+# The orchestrator's own role: the task role's scan policy plus fan-out and bucket listing, so
+# volume children keep the task role without them. Spoke roles trust its name, as the task role's.
+resource "aws_iam_role" "orchestrator" {
   count = var.scan_data_stores ? 1 : 0
 
-  name               = "${local.regional_name}-worker-task-role"
+  name               = "${local.regional_name}-orch-task-role"
   assume_role_policy = local.ecs_task_trust
   tags               = local.tags
 }
 
-resource "aws_iam_role_policy" "worker" {
+resource "aws_iam_role_policy" "orchestrator_scan" {
   count = var.scan_data_stores ? 1 : 0
 
   name   = "EBSScannerPolicy"
-  role   = aws_iam_role.worker[0].id
+  role   = aws_iam_role.orchestrator[0].id
   policy = aws_iam_role_policy.task.policy
 }
 
@@ -104,7 +104,7 @@ resource "aws_iam_role_policy" "data_plan" {
   count = var.scan_data_stores ? 1 : 0
 
   name = "StreamScannerDataPlan"
-  role = aws_iam_role.task.id
+  role = aws_iam_role.orchestrator[0].id
 
   policy = jsonencode({
     Version = "2012-10-17"

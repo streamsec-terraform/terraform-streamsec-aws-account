@@ -83,10 +83,10 @@ locals {
       Sid    = "PassScannerRoles"
       Effect = "Allow"
       Action = "iam:PassRole"
-      Resource = [
+      Resource = concat([
         aws_iam_role.task.arn,
         aws_iam_role.execution.arn,
-      ]
+      ], aws_iam_role.orchestrator[*].arn)
       # The task role holds this grant itself: without the condition, code
       # execution in the container could pass these roles to any service.
       Condition = {
@@ -259,7 +259,7 @@ resource "aws_iam_role_policy" "task" {
 # orchestrator and worker tasks run as this role.
 resource "aws_iam_role_policy" "orchestrator" {
   name = "OrchestratorFanOut"
-  role = aws_iam_role.task.id
+  role = coalesce(one(aws_iam_role.orchestrator[*].id), aws_iam_role.task.id)
 
   policy = jsonencode({
     Version = "2012-10-17"

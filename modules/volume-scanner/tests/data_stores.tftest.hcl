@@ -104,8 +104,8 @@ override_resource {
 }
 
 override_resource {
-  target = aws_iam_role.worker
-  values = { arn = "arn:aws:iam::111111111111:role/streamsec-ebs-scanner-tf-us-east-1-worker-task-role" }
+  target = aws_iam_role.orchestrator
+  values = { arn = "arn:aws:iam::111111111111:role/streamsec-ebs-scanner-tf-us-east-1-orch-task-role" }
 }
 
 override_resource {
@@ -130,7 +130,7 @@ run "data_stores_are_off_by_default" {
       length(module.data_export) == 0,
       length(aws_iam_role_policy.data_stores) == 0,
       length(aws_iam_role.data_task) == 0,
-      length(aws_iam_role.worker) == 0,
+      length(aws_iam_role.orchestrator) == 0,
       length(aws_iam_role_policy.data_plan) == 0,
       length(aws_vpc_endpoint.dynamodb) == 0,
     ])
@@ -178,7 +178,6 @@ run "data_stores_on" {
   assert {
     condition = alltrue([
       aws_iam_role_policy.data_stores[0].role == aws_iam_role.data_task[0].id,
-      aws_iam_role_policy.data_plan[0].role == aws_iam_role.task.id,
       contains(
         [for e in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].environment : "${e.name}=${e.value}"],
         "COLLECTOR_ECS_DATA_TASK_ROLE_ARN=${aws_iam_role.data_task[0].arn}",
@@ -188,17 +187,19 @@ run "data_stores_on" {
     error_message = "The data policy belongs to the data task role, and the orchestrator must launch data children as it."
   }
 
-  # Volume children scan as before, but can't start a data child: no fan-out on their role.
+  # Volume children keep the task role, which can't start a data child: fan-out is the orchestrator's.
   assert {
     condition = alltrue([
-      aws_ecs_task_definition.worker.task_role_arn == aws_iam_role.worker[0].arn,
-      aws_ecs_task_definition.this.task_role_arn == aws_iam_role.task.arn,
-      aws_iam_role_policy.worker[0].policy == aws_iam_role_policy.task.policy,
-      aws_iam_role_policy.worker[0].role == aws_iam_role.worker[0].id,
-      aws_iam_role_policy.orchestrator.role == aws_iam_role.task.id,
-      aws_iam_role.worker[0].name == "streamsec-ebs-scanner-tf-us-east-1-worker-task-role",
+      aws_ecs_task_definition.worker.task_role_arn == aws_iam_role.task.arn,
+      aws_ecs_task_definition.this.task_role_arn == aws_iam_role.orchestrator[0].arn,
+      aws_iam_role_policy.orchestrator_scan[0].policy == aws_iam_role_policy.task.policy,
+      aws_iam_role_policy.orchestrator_scan[0].role == aws_iam_role.orchestrator[0].id,
+      aws_iam_role_policy.orchestrator.role == aws_iam_role.orchestrator[0].id,
+      aws_iam_role_policy.data_plan[0].role == aws_iam_role.orchestrator[0].id,
+      aws_iam_role.orchestrator[0].name == "streamsec-ebs-scanner-tf-us-east-1-orch-task-role",
+      contains(jsondecode(aws_iam_role_policy.events.policy).Statement[1].Resource, aws_iam_role.orchestrator[0].arn),
     ])
-    error_message = "Volume children must run as the worker role, which holds the scan policy and no fan-out."
+    error_message = "The orchestrator must run as its own role, alone holding fan-out and bucket listing; workers keep the task role."
   }
 
   assert {
