@@ -190,7 +190,7 @@ resource "aws_iam_role_policy" "data_task_spokes" {
   })
 }
 
-# The orchestrator only plans: which buckets, in which Region.
+# The orchestrator only plans: which buckets and tables, in which Region.
 resource "aws_iam_role_policy" "data_plan" {
   count = var.scan_data_stores ? 1 : 0
 
@@ -204,6 +204,12 @@ resource "aws_iam_role_policy" "data_plan" {
         Sid      = "ListBuckets"
         Effect   = "Allow"
         Action   = "s3:ListAllMyBuckets"
+        Resource = "*"
+      },
+      {
+        Sid      = "ListTables"
+        Effect   = "Allow"
+        Action   = "dynamodb:ListTables"
         Resource = "*"
       },
       {

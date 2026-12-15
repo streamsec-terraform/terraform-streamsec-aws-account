@@ -218,9 +218,10 @@ run "data_stores_on" {
       [statement.Sid, statement.Action, statement.Resource, try(statement.Condition, null)]
       ]) == jsonencode([
       ["ListBuckets", "s3:ListAllMyBuckets", "*", null],
+      ["ListTables", "dynamodb:ListTables", "*", null],
       ["BucketRegions", "s3:GetBucketLocation", "arn:aws:s3:::*", { StringEquals = { "s3:ResourceAccount" = "111111111111" } }],
     ])
-    error_message = "The task role may only list buckets and read their regions."
+    error_message = "The orchestrator may only list buckets and tables and read bucket regions."
   }
 
   assert {
