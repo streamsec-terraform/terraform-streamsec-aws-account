@@ -98,6 +98,18 @@ resource "aws_iam_role_policy" "this" {
         Resource  = "arn:${local.partition}:ec2:*:*:snapshot/*"
         Condition = { StringEquals = { "ec2:CreateAction" = "CreateSnapshot" } }
       },
+      # Workers mark only their own snapshots with ScannedCycle, so a shard that runs again skips them.
+      {
+        Sid      = "MarkScannedSnapshots"
+        Effect   = "Allow"
+        Action   = ["ec2:CreateTags"]
+        Resource = "arn:${local.partition}:ec2:*:*:snapshot/*"
+        Condition = {
+          StringEquals                = { "aws:ResourceTag/Purpose" = "ebs-package-collector" }
+          "ForAllValues:StringEquals" = { "aws:TagKeys" = ["ScannedCycle"] }
+          Null                        = { "aws:TagKeys" = "false" }
+        }
+      },
       {
         Sid       = "ReadAndDeleteOwnSnapshots"
         Effect    = "Allow"

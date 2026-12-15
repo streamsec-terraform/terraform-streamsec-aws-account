@@ -234,6 +234,7 @@ run "policy_mirrors_the_cloudformation_access_stack" {
       "CreateSnapshotOnVolume",
       "CreateTaggedSnapshot",
       "TagSnapshotsAtCreate",
+      "MarkScannedSnapshots",
       "ReadAndDeleteOwnSnapshots",
       "DecryptEncryptedVolumes",
       "WorkloadDiscoveryList",
@@ -284,6 +285,21 @@ run "policy_mirrors_the_cloudformation_access_stack" {
       Condition = { StringEquals = { "ec2:CreateAction" = "CreateSnapshot" } }
     })
     error_message = "TagSnapshotsAtCreate differs from the CloudFormation access stack."
+  }
+
+  assert {
+    condition = jsonencode([for s in jsondecode(aws_iam_role_policy.this.policy).Statement : s if s.Sid == "MarkScannedSnapshots"][0]) == jsonencode({
+      Sid      = "MarkScannedSnapshots"
+      Effect   = "Allow"
+      Action   = ["ec2:CreateTags"]
+      Resource = "arn:aws:ec2:*:*:snapshot/*"
+      Condition = {
+        StringEquals                = { "aws:ResourceTag/Purpose" = "ebs-package-collector" }
+        "ForAllValues:StringEquals" = { "aws:TagKeys" = ["ScannedCycle"] }
+        Null                        = { "aws:TagKeys" = "false" }
+      }
+    })
+    error_message = "MarkScannedSnapshots differs from the CloudFormation access stack."
   }
 
   assert {
