@@ -53,13 +53,13 @@ locals {
   exclusion_resources = {
     DenyExcludedBuckets = concat(
       [for n in local.exclusion_names : "arn:${local.partition}:s3:::${n}"],
-      [for a in local.exclusion_arns : a.arn if a.service == "s3" && !strcontains(a.resource, "/")],
+      [for a in local.exclusion_arns : a.arn if a.service == "s3" && length(regexall("/", a.resource)) == 0],
     )
     # A wildcard would match keys in other buckets too, so a pattern's objects are left to the bucket deny.
     DenyExcludedObjects = concat(
       [for n in local.exclusion_names : "arn:${local.partition}:s3:::${n}/*" if !can(regex("[*?]", n))],
       [for a in local.exclusion_arns : "${a.arn}/*" if a.service == "s3" && !can(regex("[/*?]", a.resource))],
-      [for a in local.exclusion_arns : a.arn if a.service == "s3" && strcontains(a.resource, "/")],
+      [for a in local.exclusion_arns : a.arn if a.service == "s3" && length(regexall("/", a.resource)) > 0],
     )
     # A Scan of an index is authorized on table/<name>/index/<index>; a trailing * already covers it.
     DenyExcludedTables = flatten([
