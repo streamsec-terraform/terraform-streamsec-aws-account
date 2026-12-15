@@ -353,14 +353,14 @@ resource "aws_iam_role_policy" "data_stores" {
         Effect    = "Deny"
         Action    = "s3:GetObject"
         Resource  = "arn:${local.partition}:s3:::*/*"
-        Condition = { StringEqualsIgnoreCase = { "s3:ExistingObjectTag/streamsec:data-scan" = "off" } }
+        Condition = { StringEqualsIgnoreCase = { "s3:ExistingObjectTag/stream-data-scan" = "off" } }
       },
       {
         Sid       = "DenyOptedOutStores"
         Effect    = "Deny"
         Action    = ["s3:GetObject", "s3:ListBucket", "dynamodb:Scan", "rds:StartExportTask"]
         Resource  = "*"
-        Condition = { StringEqualsIgnoreCase = { "aws:ResourceTag/streamsec:data-scan" = "off" } }
+        Condition = { StringEqualsIgnoreCase = { "aws:ResourceTag/stream-data-scan" = "off" } }
       },
     ]
   })

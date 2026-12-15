@@ -286,10 +286,10 @@ run "data_stores_on" {
       for statement in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement :
       statement.Sid => statement.Condition if statement.Effect == "Deny"
       }) == jsonencode({
-      DenyOptedOutObjects = { StringEqualsIgnoreCase = { "s3:ExistingObjectTag/streamsec:data-scan" = "off" } }
-      DenyOptedOutStores  = { StringEqualsIgnoreCase = { "aws:ResourceTag/streamsec:data-scan" = "off" } }
+      DenyOptedOutObjects = { StringEqualsIgnoreCase = { "s3:ExistingObjectTag/stream-data-scan" = "off" } }
+      DenyOptedOutStores  = { StringEqualsIgnoreCase = { "aws:ResourceTag/stream-data-scan" = "off" } }
     })
-    error_message = "The opt-out tag is streamsec:data-scan = off, on objects and on stores."
+    error_message = "The opt-out tag is stream-data-scan = off, on objects and on stores."
   }
 
   assert {

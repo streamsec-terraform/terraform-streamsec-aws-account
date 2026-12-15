@@ -170,10 +170,10 @@ run "data_stores_on_export_in_the_providers_region" {
         }
       }
       SourceKeyDescribe   = { StringLike = { "kms:ViaService" = "rds.*.amazonaws.com" } }
-      DenyOptedOutObjects = { StringEqualsIgnoreCase = { "s3:ExistingObjectTag/streamsec:data-scan" = "off" } }
-      DenyOptedOutStores  = { StringEqualsIgnoreCase = { "aws:ResourceTag/streamsec:data-scan" = "off" } }
+      DenyOptedOutObjects = { StringEqualsIgnoreCase = { "s3:ExistingObjectTag/stream-data-scan" = "off" } }
+      DenyOptedOutStores  = { StringEqualsIgnoreCase = { "aws:ResourceTag/stream-data-scan" = "off" } }
     })
-    error_message = "This account's buckets, keys only through S3, DynamoDB and RDS, export keys by alias, and the streamsec:data-scan = off opt-out."
+    error_message = "This account's buckets, keys only through S3, DynamoDB and RDS, export keys by alias, and the stream-data-scan = off opt-out."
   }
 }
 
