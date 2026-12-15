@@ -300,7 +300,7 @@ resource "aws_iam_role_policy" "data_stores" {
         Effect    = "Allow"
         Action    = "iam:PassRole"
         Resource  = module.data_export[0].role_arn
-        Condition = { StringEquals = { "iam:PassedToService" = ["rds.amazonaws.com", "export.rds.amazonaws.com"] } }
+        Condition = { StringEquals = { "iam:PassedToService" = "rds.amazonaws.com" } }
       },
       # Only RDS may create the grant, never the scanner for itself.
       {

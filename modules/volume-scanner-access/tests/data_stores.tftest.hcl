@@ -153,7 +153,7 @@ run "data_stores_on_export_in_the_providers_region" {
       }) == jsonencode({
       S3Read            = { StringEquals = { "s3:ResourceAccount" = "444455556666" } }
       DecryptDataStores = { StringLike = { "kms:ViaService" = ["s3.*.amazonaws.com", "dynamodb.*.amazonaws.com"] } }
-      PassExportRole    = { StringEquals = { "iam:PassedToService" = ["rds.amazonaws.com", "export.rds.amazonaws.com"] } }
+      PassExportRole    = { StringEquals = { "iam:PassedToService" = "rds.amazonaws.com" } }
       ExportKeyGrant = {
         "ForAnyValue:StringEquals" = { "kms:ResourceAliases" = "alias/streamsec-spoke-data-export" }
         Bool                       = { "kms:GrantIsForAWSResource" = "true" }

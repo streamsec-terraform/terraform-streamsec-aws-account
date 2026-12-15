@@ -299,7 +299,7 @@ run "data_stores_on" {
       if contains(["S3Read", "PassExportRole", "ExportKeyGrant"], statement.Sid)
       }) == jsonencode({
       S3Read         = { StringEquals = { "s3:ResourceAccount" = "111111111111" } }
-      PassExportRole = { StringEquals = { "iam:PassedToService" = ["rds.amazonaws.com", "export.rds.amazonaws.com"] } }
+      PassExportRole = { StringEquals = { "iam:PassedToService" = "rds.amazonaws.com" } }
       ExportKeyGrant = { Bool = { "kms:GrantIsForAWSResource" = "true" } }
     })
     error_message = "S3 reads stay in this account, and only RDS gets the export role and a grant on its key."

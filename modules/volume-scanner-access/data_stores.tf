@@ -131,7 +131,7 @@ resource "aws_iam_role_policy" "data_stores" {
         Effect    = "Allow"
         Action    = "iam:PassRole"
         Resource  = "arn:${local.partition}:iam::${local.account_id}:role/streamsec-spoke-data-export-*"
-        Condition = { StringEquals = { "iam:PassedToService" = ["rds.amazonaws.com", "export.rds.amazonaws.com"] } }
+        Condition = { StringEquals = { "iam:PassedToService" = "rds.amazonaws.com" } }
       },
       {
         Sid      = "ExportKeyGrant"
