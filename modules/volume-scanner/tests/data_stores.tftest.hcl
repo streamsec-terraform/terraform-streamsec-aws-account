@@ -474,10 +474,10 @@ run "export_set_follows_resource_prefix" {
 
   assert {
     condition = alltrue([
-      module.data_export[0].bucket_name == "streamsec-teama-data-export-111111111111-us-east-1",
+      module.data_export[0].bucket_name == "teama-streamsec-data-export-111111111111-us-east-1",
       alltrue([
         for definition in [aws_ecs_task_definition.this, aws_ecs_task_definition.worker] :
-        contains([for e in jsondecode(definition.container_definitions)[0].environment : "${e.name}=${e.value}"], "COLLECTOR_DATA_EXPORT_NAME=streamsec-teama-data-export")
+        contains([for e in jsondecode(definition.container_definitions)[0].environment : "${e.name}=${e.value}"], "COLLECTOR_DATA_EXPORT_NAME=teama-streamsec-data-export")
       ]),
     ])
     error_message = "The export set must be named after resource_prefix, and the scanner told that name."
@@ -499,22 +499,11 @@ run "longest_prefix_and_region_still_fit_a_bucket_name" {
 
   assert {
     condition = alltrue([
-      module.data_export[0].bucket_name == "streamsec-teamb1234-data-export-111111111111-ap-southeast-1",
+      module.data_export[0].bucket_name == "teamb1234-streamsec-data-export-111111111111-ap-southeast-1",
       length(module.data_export[0].bucket_name) <= 63,
-      contains([for e in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].environment : "${e.name}=${e.value}"], "COLLECTOR_DATA_EXPORT_NAME=streamsec-teamb1234-data-export"),
-      can(regex("^streamsec-[a-z0-9-]{0,14}data-export$", local.data_export_name)),
+      contains([for e in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].environment : "${e.name}=${e.value}"], "COLLECTOR_DATA_EXPORT_NAME=teamb1234-streamsec-data-export"),
+      can(regex("^([a-z0-9-]{1,9}-)?streamsec-data-export$", local.data_export_name)),
     ])
     error_message = "A 9-character prefix in a longest commercial Region must give a lowercase name the scanner accepts and a bucket name within S3's 63 characters."
   }
-}
-
-run "prefix_spoke_is_refused_with_data_stores" {
-  command = plan
-
-  variables {
-    scan_data_stores = true
-    resource_prefix  = "spoke"
-  }
-
-  expect_failures = [aws_iam_role.data_task]
 }

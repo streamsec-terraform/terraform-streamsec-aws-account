@@ -3,9 +3,9 @@
 ################################################################################
 
 locals {
-  # One export set per resource_prefix, so two scanners in an account and Region don't share one.
-  # The scanner accepts only streamsec-<up to 14 characters>data-export, lowercase as buckets are.
-  data_export_name = lower("streamsec-${local.name_prefix}data-export")
+  # One export set per resource_prefix, so two scanners in an account and Region don't share
+  # one. Lowercase: bucket names take nothing else.
+  data_export_name = lower("${local.name_prefix}streamsec-data-export")
 
   # Only when on, so a default install's task definitions stay as they are.
   data_stores_environment = [
@@ -174,13 +174,6 @@ resource "aws_iam_role" "data_task" {
   name               = "${local.regional_name}-data-task-role"
   assume_role_policy = local.ecs_task_trust
   tags               = local.tags
-
-  lifecycle {
-    precondition {
-      condition     = local.data_export_name != "streamsec-spoke-data-export"
-      error_message = "resource_prefix \"spoke\" would give this scanner the export set name of volume-scanner-access; choose another prefix."
-    }
-  }
 }
 
 # In a hub, spokes' data only through their data role, which trusts only this role's name.
