@@ -62,14 +62,14 @@ run "another_name_gets_its_own_role_bucket_and_alias" {
   command = plan
 
   variables {
-    name = "teamb-streamsec-data-export"
+    name = "streamsec-teamb-data-export"
   }
 
   assert {
     condition = alltrue([
-      aws_iam_role.this.name == "teamb-streamsec-data-export-eu-west-1",
-      aws_s3_bucket.this.bucket == "teamb-streamsec-data-export-111111111111-eu-west-1",
-      aws_kms_alias.this.name == "alias/teamb-streamsec-data-export",
+      aws_iam_role.this.name == "streamsec-teamb-data-export-eu-west-1",
+      aws_s3_bucket.this.bucket == "streamsec-teamb-data-export-111111111111-eu-west-1",
+      aws_kms_alias.this.name == "alias/streamsec-teamb-data-export",
     ])
     error_message = "The role, bucket and alias must all follow name, so two names never share them."
   }

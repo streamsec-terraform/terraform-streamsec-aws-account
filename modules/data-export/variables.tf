@@ -5,7 +5,7 @@ variable "name" {
 
   validation {
     condition     = can(regex("^[a-z0-9][a-z0-9-]{0,33}$", var.name)) && !startswith(var.name, "xn--") && !startswith(var.name, "sthree-")
-    error_message = "name must be 1-34 lowercase letters, digits and hyphens, start with a letter or digit, and not with xn-- or sthree-: it begins the bucket name (in volume-scanner, <resource_prefix>-streamsec-data-export)."
+    error_message = "name must be 1-34 lowercase letters, digits and hyphens, start with a letter or digit, and not with xn-- or sthree-: it begins the bucket name (in volume-scanner, streamsec-<resource_prefix>-data-export)."
   }
 }
 
