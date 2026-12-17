@@ -3,10 +3,16 @@
 ################################################################################
 
 locals {
+  # One export set per resource_prefix, so two scanners in an account and Region don't share
+  # one. Lowercase: bucket names take nothing else.
+  data_export_name = lower("${local.name_prefix}streamsec-data-export")
+
   # Only when on, so a default install's task definitions stay as they are.
   data_stores_environment = [
     for pair in [
       { name = "COLLECTOR_SCAN_DATA_STORES", value = "true" },
+      # The scanner finds the export role, bucket and key alias by this name.
+      { name = "COLLECTOR_DATA_EXPORT_NAME", value = local.data_export_name },
       # The orchestrator launches data children as this role.
       { name = "COLLECTOR_ECS_DATA_TASK_ROLE_ARN", value = one(aws_iam_role.data_task[*].arn) },
     ] : pair if var.scan_data_stores
@@ -137,7 +143,7 @@ module "data_export" {
   source = "../data-export"
   count  = var.scan_data_stores ? 1 : 0
 
-  name             = "streamsec-data-export"
+  name             = local.data_export_name
   region           = local.region
   reader_role_arns = aws_iam_role.data_task[*].arn
   tags             = local.tags

@@ -147,7 +147,7 @@ run "data_stores_are_off_by_default" {
       for definition in [aws_ecs_task_definition.this, aws_ecs_task_definition.worker] :
       length(setintersection(
         [for e in jsondecode(definition.container_definitions)[0].environment : e.name],
-        ["COLLECTOR_SCAN_DATA_STORES", "COLLECTOR_ECS_DATA_TASK_ROLE_ARN"],
+        ["COLLECTOR_SCAN_DATA_STORES", "COLLECTOR_ECS_DATA_TASK_ROLE_ARN", "COLLECTOR_DATA_EXPORT_NAME"],
       )) == 0
     ])
     error_message = "A default install's task definitions must not change."
@@ -318,8 +318,14 @@ run "data_stores_on" {
   }
 
   assert {
-    condition     = module.data_export[0].bucket_name == "streamsec-data-export-111111111111-us-east-1"
-    error_message = "The export bucket must have the name the scanner looks for."
+    condition = alltrue([
+      module.data_export[0].bucket_name == "streamsec-data-export-111111111111-us-east-1",
+      alltrue([
+        for definition in [aws_ecs_task_definition.this, aws_ecs_task_definition.worker] :
+        contains([for e in jsondecode(definition.container_definitions)[0].environment : "${e.name}=${e.value}"], "COLLECTOR_DATA_EXPORT_NAME=streamsec-data-export")
+      ]),
+    ])
+    error_message = "With no resource_prefix the export set keeps its default name, and the scanner is told it."
   }
 
   assert {
@@ -454,5 +460,49 @@ run "own_subnets_without_an_s3_gateway_route_are_reported_not_refused" {
   assert {
     condition     = startswith(output.data_stores_s3_route, "subnet-private-b: no S3 gateway endpoint in their route tables")
     error_message = "The subnet with no S3 gateway route must be named."
+  }
+}
+
+# Two scanners in one account and Region each get their own export set.
+run "export_set_follows_resource_prefix" {
+  command = plan
+
+  variables {
+    scan_data_stores = true
+    resource_prefix  = "teama"
+  }
+
+  assert {
+    condition = alltrue([
+      module.data_export[0].bucket_name == "teama-streamsec-data-export-111111111111-us-east-1",
+      alltrue([
+        for definition in [aws_ecs_task_definition.this, aws_ecs_task_definition.worker] :
+        contains([for e in jsondecode(definition.container_definitions)[0].environment : "${e.name}=${e.value}"], "COLLECTOR_DATA_EXPORT_NAME=teama-streamsec-data-export")
+      ]),
+    ])
+    error_message = "The export set must be named after resource_prefix, and the scanner told that name."
+  }
+}
+
+run "longest_prefix_and_region_still_fit_a_bucket_name" {
+  command = plan
+
+  variables {
+    scan_data_stores = true
+    resource_prefix  = "TeamB1234"
+  }
+
+  override_data {
+    target = data.aws_region.current
+    values = { region = "ap-southeast-1" }
+  }
+
+  assert {
+    condition = alltrue([
+      module.data_export[0].bucket_name == "teamb1234-streamsec-data-export-111111111111-ap-southeast-1",
+      length(module.data_export[0].bucket_name) <= 63,
+      contains([for e in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].environment : "${e.name}=${e.value}"], "COLLECTOR_DATA_EXPORT_NAME=teamb1234-streamsec-data-export"),
+    ])
+    error_message = "A 9-character prefix in a longest commercial Region must give a lowercase bucket name within S3's 63 characters."
   }
 }

@@ -58,6 +58,33 @@ run "names_are_the_ones_the_scanner_looks_for" {
   }
 }
 
+run "another_name_gets_its_own_role_bucket_and_alias" {
+  command = plan
+
+  variables {
+    name = "teamb-streamsec-data-export"
+  }
+
+  assert {
+    condition = alltrue([
+      aws_iam_role.this.name == "teamb-streamsec-data-export-eu-west-1",
+      aws_s3_bucket.this.bucket == "teamb-streamsec-data-export-111111111111-eu-west-1",
+      aws_kms_alias.this.name == "alias/teamb-streamsec-data-export",
+    ])
+    error_message = "The role, bucket and alias must all follow name, so two names never share them."
+  }
+}
+
+run "name_must_fit_a_bucket_name" {
+  command = plan
+
+  variables {
+    name = "-streamsec-data-export"
+  }
+
+  expect_failures = [var.name]
+}
+
 run "bucket_is_private_short_lived_and_on_its_own_key" {
   command = apply
 

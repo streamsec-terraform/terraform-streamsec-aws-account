@@ -2,6 +2,11 @@ variable "name" {
   description = "Name of the export set: the role is <name>-<region>, the bucket <name>-<account id>-<region>, the key alias alias/<name>. The scanner finds them by these names."
   type        = string
   nullable    = false
+
+  validation {
+    condition     = can(regex("^[a-z0-9][a-z0-9-]{0,33}$", var.name))
+    error_message = "name must be 1-34 lowercase letters, digits and hyphens, starting with a letter or digit: it begins the bucket name, which S3 holds to 63 characters."
+  }
 }
 
 variable "region" {
