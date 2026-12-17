@@ -152,6 +152,18 @@ run "data_stores_are_off_by_default" {
     ])
     error_message = "A default install's task definitions must not change."
   }
+
+  assert {
+    condition = alltrue([
+      aws_ecs_task_definition.this.task_role_arn == aws_iam_role.task.arn,
+      aws_iam_role_policy.orchestrator.role == aws_iam_role.task.id,
+      !strcontains(aws_iam_role_policy.orchestrator.policy, "PassDataTaskRole"),
+      length(aws_iam_policy.data_exclusions) == 0,
+      length(aws_iam_role_policy.orchestrator_scan) == 0,
+      length(aws_iam_role_policy.data_task_spokes) == 0,
+    ])
+    error_message = "A default install keeps its task role and fan-out policy, and adds no data policy."
+  }
 }
 
 run "data_stores_on" {
