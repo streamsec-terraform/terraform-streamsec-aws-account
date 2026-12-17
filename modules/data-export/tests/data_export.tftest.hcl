@@ -139,6 +139,11 @@ run "only_the_readers_and_rds_get_the_exports" {
   }
 
   assert {
+    condition     = jsonencode(jsondecode(aws_iam_role_policy.this.policy).Statement[0].Condition) == jsonencode({ StringEquals = { "s3:ResourceAccount" = "111111111111" } })
+    error_message = "The export role may write only to a bucket of this account."
+  }
+
+  assert {
     condition     = jsondecode(aws_iam_role_policy.this.policy).Statement[1].Resource == "arn:aws:kms:eu-west-1:111111111111:key/export"
     error_message = "The export role may use its own key only, for the bucket's default encryption."
   }

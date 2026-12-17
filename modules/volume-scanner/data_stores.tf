@@ -248,7 +248,7 @@ resource "aws_iam_role_policy" "data_stores" {
         ]
         Resource = "*"
       },
-      # This account's buckets only, whatever other accounts' bucket policies allow.
+      # This account's buckets in this Region only, whatever other accounts' bucket policies allow.
       {
         Sid    = "S3Read"
         Effect = "Allow"
@@ -264,7 +264,7 @@ resource "aws_iam_role_policy" "data_stores" {
           "arn:${local.partition}:s3:::*",
           "arn:${local.partition}:s3:::*/*",
         ]
-        Condition = { StringEquals = { "s3:ResourceAccount" = local.account_id } }
+        Condition = { StringEquals = { "s3:ResourceAccount" = local.account_id, "aws:RequestedRegion" = local.region } }
       },
       {
         Sid      = "DynamoDBRead"
