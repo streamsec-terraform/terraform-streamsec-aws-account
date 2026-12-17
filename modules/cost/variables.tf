@@ -112,7 +112,7 @@ variable "lambda_source_code_bucket_prefix" {
 variable "lambda_cloudwatch_s3_source_code_key" {
   description = "The S3 key for the lambda source code"
   type        = string
-  default     = "477dd01c0169c6788af7ffb3ef799b99"
+  default     = "a86aaf6437c736a5b0cd76fcac094e87"
 }
 
 variable "lambda_subnet_ids" {

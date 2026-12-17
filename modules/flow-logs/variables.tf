@@ -41,7 +41,7 @@ variable "lambda_source_code_bucket_prefix" {
 variable "lambda_cloudwatch_s3_source_code_key" {
   description = "The S3 key for the lambda source code"
   type        = string
-  default     = "678628c79ad8cc5f91535d4159127f29"
+  default     = "24f044409af0b37d9c980d89e7109196"
 }
 
 variable "lambda_layer_name" {
@@ -53,7 +53,7 @@ variable "lambda_layer_name" {
 variable "lambda_layer_s3_source_code_key" {
   description = "The S3 key for the lambda source code"
   type        = string
-  default     = "1e8d00c5c5513f60c336658713ee2cd5"
+  default     = "39da2545f7bd676864abe54c5fe45919"
 }
 
 variable "lambda_subnet_ids" {

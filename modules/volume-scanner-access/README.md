@@ -29,7 +29,7 @@ module "scanner_access" {
 ## What it creates
 
 - **The role `StreamScannerSpokeRole`**, with no path and one-hour sessions. Its trust admits the hub account only, with the hub's external id, and only the hub's scanner roles: one `aws:PrincipalArn` pattern per role name Stream Security returns, today the console scanner's `streamsec-scanner-*` and the volume-scanner module's `*streamsec-ebs-scanner-tf-*`. The external id and patterns are read at every plan, so the trust follows a change at the next apply.
-- **The inline policy `StreamScannerAccess`**, statement for statement the console access stack's: read EC2 metadata, snapshot volumes and read or delete only the snapshots the scanner tagged, decrypt them through EC2 with customer-managed KMS keys whose policy delegates to IAM, and read Lambda functions, ECS tasks and their ECR images.
+- **The inline policy `StreamScannerAccess`**, statement for statement the console access stack's: read EC2 metadata, snapshot volumes, read or delete only the snapshots the scanner tagged and add one tag key, `ScannedCycle`, to them, decrypt them through EC2 with customer-managed KMS keys whose policy delegates to IAM, and read Lambda functions, ECS tasks and their ECR images.
 - **`streamsec_aws_scanner_access_ack`**, which tells Stream Security the access exists. `terraform destroy` reports it removed.
 
 ## Good to know
