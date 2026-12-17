@@ -75,11 +75,41 @@ run "another_name_gets_its_own_role_bucket_and_alias" {
   }
 }
 
-run "name_must_fit_a_bucket_name" {
+run "name_refuses_a_leading_hyphen" {
   command = plan
 
   variables {
     name = "-streamsec-data-export"
+  }
+
+  expect_failures = [var.name]
+}
+
+run "name_refuses_uppercase" {
+  command = plan
+
+  variables {
+    name = "Teamb-streamsec-data-export"
+  }
+
+  expect_failures = [var.name]
+}
+
+run "name_refuses_more_than_34_characters" {
+  command = plan
+
+  variables {
+    name = "abcdefghijklm-streamsec-data-export"
+  }
+
+  expect_failures = [var.name]
+}
+
+run "name_refuses_a_reserved_bucket_prefix" {
+  command = plan
+
+  variables {
+    name = "xn--streamsec-data-export"
   }
 
   expect_failures = [var.name]
