@@ -98,24 +98,34 @@ locals {
   })
 
   # local.byo_vpc_id, not var.vpc_id — every consumer needs the trimmed value.
-  scanner_vpc_id     = var.create_scanner_vpc ? aws_vpc.this[0].id : local.byo_vpc_id
-  scanner_subnet_ids = var.create_scanner_vpc ? [aws_subnet.private[0].id] : local.byo_subnet_ids
+  scanner_vpc_id = var.create_scanner_vpc ? aws_vpc.this[0].id : local.byo_vpc_id
 
-  # Only when the module owns the VPC; the ebs opt-out applies to the interface endpoint only.
-  create_ebs_endpoint = var.create_scanner_vpc && coalesce(var.create_ebs_vpc_endpoint, true)
-  create_s3_endpoint  = var.create_scanner_vpc
+  # The public-IP layout: tasks in the public subnet, with no NAT, private subnet or endpoints.
+  scanner_public_ip  = var.create_scanner_vpc && var.scanner_public_ip
+  create_nat         = var.create_scanner_vpc && !var.scanner_public_ip
+  scanner_subnet_ids = var.create_scanner_vpc ? [local.scanner_public_ip ? aws_subnet.public[0].id : aws_subnet.private[0].id] : local.byo_subnet_ids
+
+  # In the module's NAT layout; the ebs opt-out applies to the interface endpoint only.
+  create_ebs_endpoint = local.create_nat && coalesce(var.create_ebs_vpc_endpoint, true)
+  create_s3_endpoint  = local.create_nat
+  # In the supplied VPC, without private DNS: the scanner reaches it through AWS_ENDPOINT_URL_EBS.
+  byo_ebs_endpoint = !var.create_scanner_vpc && var.create_ebs_vpc_endpoint == true
+  ebs_endpoint     = local.create_ebs_endpoint || local.byo_ebs_endpoint
 
   # The endpoint service is not offered in every AZ, so intersect rather than taking names[0].
+  # Both layouts pick the same zone, so switching between them keeps the public subnet.
+  ebs_az        = var.create_scanner_vpc && coalesce(var.create_ebs_vpc_endpoint, true)
   available_azs = var.create_scanner_vpc ? data.aws_availability_zones.available[0].names : []
-  endpoint_azs  = local.create_ebs_endpoint ? data.aws_vpc_endpoint_service.ebs[0].availability_zones : []
-  candidate_azs = local.create_ebs_endpoint ? sort(tolist(setintersection(toset(local.available_azs), toset(local.endpoint_azs)))) : local.available_azs
+  endpoint_azs  = local.ebs_endpoint || local.ebs_az ? data.aws_vpc_endpoint_service.ebs[0].availability_zones : []
+  candidate_azs = local.ebs_az ? sort(tolist(setintersection(toset(local.available_azs), toset(local.endpoint_azs)))) : local.available_azs
   scanner_az    = var.create_scanner_vpc ? try(local.candidate_azs[0], local.available_azs[0]) : null
 
   # aws-cn VPC endpoint service names carry a "cn." prefix.
   vpc_endpoint_service_prefix = local.partition == "aws-cn" ? "cn." : ""
 
-  scanner_public_subnet_cidr  = cidrsubnet(var.scanner_vpc_cidr, 1, 0)
-  scanner_private_subnet_cidr = cidrsubnet(var.scanner_vpc_cidr, 1, 1)
+  scanner_public_subnet_cidr     = cidrsubnet(var.scanner_vpc_cidr, 1, 0)
+  scanner_public_subnet_capacity = pow(2, 32 - tonumber(split("/", local.scanner_public_subnet_cidr)[1])) - 5
+  scanner_private_subnet_cidr    = cidrsubnet(var.scanner_vpc_cidr, 1, 1)
 
   # One private IP per task, five reserved per subnet, plus an ENI for the EBS endpoint.
   scanner_private_subnet_capacity = pow(2, 32 - tonumber(split("/", local.scanner_private_subnet_cidr)[1])) - 5 - (local.create_ebs_endpoint ? 1 : 0)
@@ -308,7 +318,7 @@ locals {
   }
 
   scanner_environment = {
-    for role, task_def_arn in local.scanner_task_def_arn_env : role => [
+    for role, task_def_arn in local.scanner_task_def_arn_env : role => concat([
       { name = "COLLECTOR_TENANT_NAME", value = local.tenant_name },
       { name = "COLLECTOR_CUSTOMER_ID", value = local.customer_id },
       { name = "COLLECTOR_REGION", value = local.region },
@@ -337,7 +347,13 @@ locals {
       { name = "COLLECTOR_ECS_CAPACITY_PROVIDER", value = "FARGATE_SPOT" },
       { name = "COLLECTOR_ECS_RETRY_CPU", value = local.retry_cpu },
       { name = "COLLECTOR_ECS_RETRY_MEMORY", value = local.retry_memory },
-    ]
+      ], local.scanner_public_ip ? [
+      # The orchestrator's children need a public IP too, with no NAT.
+      { name = "COLLECTOR_ECS_ASSIGN_PUBLIC_IP", value = "true" },
+      ] : [], local.byo_ebs_endpoint ? [
+      # The regional name comes first, ahead of the zonal ones.
+      { name = "AWS_ENDPOINT_URL_EBS", value = "https://${aws_vpc_endpoint.ebs_byo[0].dns_entry[0].dns_name}" },
+    ] : [])
   }
 
   scanner_container = {
@@ -484,8 +500,8 @@ resource "aws_cloudwatch_event_target" "daily" {
     network_configuration {
       subnets         = local.scanner_subnet_ids
       security_groups = [aws_security_group.this.id]
-      # No public IP on the scanner task, in either network mode.
-      assign_public_ip = false
+      # A public IP only in the public-IP layout, which has no NAT.
+      assign_public_ip = local.scanner_public_ip
     }
   }
 
@@ -497,9 +513,12 @@ resource "aws_cloudwatch_event_target" "daily" {
   depends_on = [
     aws_route.private_nat,
     aws_route_table_association.private,
+    aws_route.public_internet,
+    aws_route_table_association.public,
     aws_vpc_security_group_egress_rule.all,
     # Private DNS points the EBS API at the endpoint ENI; scanning before its ingress rule fails.
     aws_vpc_endpoint.ebs,
+    aws_vpc_endpoint.ebs_byo,
     aws_vpc_endpoint.s3,
     aws_vpc_security_group_ingress_rule.endpoints_https,
     aws_iam_role_policy.events,
@@ -550,6 +569,7 @@ resource "aws_lambda_function" "initial_scan" {
       TASK_DEF_ARN      = aws_ecs_task_definition.this.arn
       SUBNET_IDS        = join(",", local.scanner_subnet_ids)
       SECURITY_GROUP_ID = aws_security_group.this.id
+      ASSIGN_PUBLIC_IP  = local.scanner_public_ip ? "ENABLED" : "DISABLED"
     }
   }
 
@@ -568,8 +588,11 @@ resource "aws_lambda_invocation" "initial_scan" {
   depends_on = [
     aws_route.private_nat,
     aws_route_table_association.private,
+    aws_route.public_internet,
+    aws_route_table_association.public,
     aws_vpc_security_group_egress_rule.all,
     aws_vpc_endpoint.ebs,
+    aws_vpc_endpoint.ebs_byo,
     aws_vpc_endpoint.s3,
     aws_vpc_security_group_ingress_rule.endpoints_https,
     aws_iam_role_policy.initial_scan,

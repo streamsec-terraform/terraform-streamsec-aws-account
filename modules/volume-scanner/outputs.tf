@@ -54,8 +54,8 @@ output "scanner_subnet_ids" {
 }
 
 output "nat_gateway_public_ip" {
-  description = "Stable egress IP of the scanner's NAT Gateway, for allowlisting in upstream firewalls. Null when create_scanner_vpc is false, since egress is then through infrastructure this module does not own."
-  value       = var.create_scanner_vpc ? aws_eip.nat[0].public_ip : null
+  description = "Stable egress IP of the scanner's NAT Gateway, for allowlisting in upstream firewalls. Null when create_scanner_vpc is false, since egress is then through infrastructure this module does not own, and with scanner_public_ip, which has no NAT."
+  value       = local.create_nat ? aws_eip.nat[0].public_ip : null
 }
 
 output "collection_token_secret_arn" {

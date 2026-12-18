@@ -912,15 +912,15 @@ run "schedule_is_enabled_by_default" {
   }
 
   assert {
-    condition     = length(aws_lambda_function.initial_scan[0].environment[0].variables) == 4
-    error_message = "The initial-scan Lambda's four env vars are its whole contract with initial_scan.py; a missing one is a KeyError that silently skips the first scan."
+    condition     = length(aws_lambda_function.initial_scan[0].environment[0].variables) == 5
+    error_message = "The initial-scan Lambda's five env vars are its whole contract with initial_scan.py; a missing one is a KeyError that silently skips the first scan."
   }
 
   assert {
     condition = toset(keys(aws_lambda_function.initial_scan[0].environment[0].variables)) == toset([
-      "CLUSTER_ARN", "TASK_DEF_ARN", "SUBNET_IDS", "SECURITY_GROUP_ID"
+      "CLUSTER_ARN", "TASK_DEF_ARN", "SUBNET_IDS", "SECURITY_GROUP_ID", "ASSIGN_PUBLIC_IP"
     ])
-    error_message = "initial_scan.py reads exactly these four env vars by name."
+    error_message = "initial_scan.py reads exactly these five env vars by name."
   }
 }
 

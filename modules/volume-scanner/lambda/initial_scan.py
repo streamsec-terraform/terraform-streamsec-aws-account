@@ -116,8 +116,8 @@ def _run(context):
                     "awsvpcConfiguration": {
                         "subnets": os.environ["SUBNET_IDS"].split(","),
                         "securityGroups": [os.environ["SECURITY_GROUP_ID"]],
-                        # No public IP on the scanner task — egress is via NAT.
-                        "assignPublicIp": "DISABLED",
+                        # ENABLED only in the public-IP layout, which has no NAT.
+                        "assignPublicIp": os.environ.get("ASSIGN_PUBLIC_IP", "DISABLED"),
                     }
                 },
             )
