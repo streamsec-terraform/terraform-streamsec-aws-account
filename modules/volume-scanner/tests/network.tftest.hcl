@@ -404,6 +404,7 @@ run "vpc_endpoints_are_created_by_default" {
   assert {
     condition = alltrue([
       length(aws_vpc_endpoint.ebs) == 1,
+      length(aws_vpc_endpoint.ebs_byo) == 0,
       length(aws_vpc_endpoint.s3) == 1,
       length(aws_security_group.endpoints) == 1,
     ])
@@ -447,7 +448,7 @@ run "byo_ebs_endpoint_is_the_scanners_alone" {
     values = { id = "subnet-private-c", vpc_id = "vpc-scanner", cidr_block = "10.0.2.0/24", availability_zone = "us-east-1b" }
   }
   override_resource {
-    target = aws_vpc_endpoint.ebs[0]
+    target = aws_vpc_endpoint.ebs_byo[0]
     values = {
       dns_entry = [{ dns_name = "vpce-0abc.ebs.us-east-1.vpce.amazonaws.com", hosted_zone_id = "Z1" }]
     }
@@ -455,17 +456,17 @@ run "byo_ebs_endpoint_is_the_scanners_alone" {
 
   assert {
     condition = alltrue([
-      length(aws_vpc_endpoint.ebs) == 1,
+      length(aws_vpc_endpoint.ebs) == 0 && length(aws_vpc_endpoint.ebs_byo) == 1,
       length(aws_vpc_endpoint.s3) == 0,
-      aws_vpc_endpoint.ebs[0].vpc_id == "vpc-scanner",
-      aws_vpc_endpoint.ebs[0].private_dns_enabled == false,
+      aws_vpc_endpoint.ebs_byo[0].vpc_id == "vpc-scanner",
+      aws_vpc_endpoint.ebs_byo[0].private_dns_enabled == false,
       aws_security_group.endpoints[0].vpc_id == "vpc-scanner",
     ])
     error_message = "The supplied VPC gets one EBS interface endpoint, without private DNS."
   }
 
   assert {
-    condition     = aws_vpc_endpoint.ebs[0].subnet_ids == toset(["subnet-private-a", "subnet-private-c"])
+    condition     = aws_vpc_endpoint.ebs_byo[0].subnet_ids == toset(["subnet-private-a", "subnet-private-c"])
     error_message = "The endpoint takes one supplied subnet per zone."
   }
 
@@ -475,6 +476,33 @@ run "byo_ebs_endpoint_is_the_scanners_alone" {
       contains([for e in jsondecode(aws_ecs_task_definition.worker.container_definitions)[0].environment : "${e.name}=${e.value}"], "AWS_ENDPOINT_URL_EBS=https://vpce-0abc.ebs.us-east-1.vpce.amazonaws.com"),
     ])
     error_message = "Both task definitions must point the scanner's EBS client at the endpoint."
+  }
+}
+
+# A small subnet with the lower ID must not take the endpoint's address from the fan-out.
+run "byo_ebs_endpoint_takes_the_zones_largest_subnet" {
+  command = plan
+
+  variables {
+    create_scanner_vpc      = false
+    vpc_id                  = "vpc-scanner"
+    subnet_ids              = ["subnet-private-a", "subnet-private-b"]
+    create_ebs_vpc_endpoint = true
+    max_concurrent_shards   = 9
+  }
+
+  override_data {
+    target = data.aws_subnet.byo["0"]
+    values = { id = "subnet-private-a", vpc_id = "vpc-scanner", cidr_block = "10.0.0.0/28", availability_zone = "us-east-1a" }
+  }
+  override_data {
+    target = data.aws_subnet.byo["1"]
+    values = { id = "subnet-private-b", vpc_id = "vpc-scanner", cidr_block = "10.0.1.0/24", availability_zone = "us-east-1a" }
+  }
+
+  assert {
+    condition     = aws_vpc_endpoint.ebs_byo[0].subnet_ids == toset(["subnet-private-b"])
+    error_message = "The endpoint must take the zone's largest subnet."
   }
 }
 
@@ -492,14 +520,14 @@ run "byo_ebs_endpoint_without_validation_takes_the_first_subnet" {
   }
 
   override_resource {
-    target = aws_vpc_endpoint.ebs[0]
+    target = aws_vpc_endpoint.ebs_byo[0]
     values = {
       dns_entry = [{ dns_name = "vpce-0abc.ebs.us-east-1.vpce.amazonaws.com", hosted_zone_id = "Z1" }]
     }
   }
 
   assert {
-    condition     = aws_vpc_endpoint.ebs[0].subnet_ids == toset(["subnet-private-a"])
+    condition     = aws_vpc_endpoint.ebs_byo[0].subnet_ids == toset(["subnet-private-a"])
     error_message = "Without validation the endpoint must take the first supplied subnet."
   }
 }
@@ -522,7 +550,7 @@ run "byo_ebs_endpoint_needs_a_subnet_in_a_zone_that_offers_it" {
     }
   }
   override_resource {
-    target = aws_vpc_endpoint.ebs[0]
+    target = aws_vpc_endpoint.ebs_byo[0]
     values = {
       dns_entry = [{ dns_name = "vpce-0abc.ebs.us-east-1.vpce.amazonaws.com", hosted_zone_id = "Z1" }]
     }

@@ -352,7 +352,7 @@ locals {
       { name = "COLLECTOR_ECS_ASSIGN_PUBLIC_IP", value = "true" },
       ] : [], local.byo_ebs_endpoint ? [
       # The regional name comes first, ahead of the zonal ones.
-      { name = "AWS_ENDPOINT_URL_EBS", value = "https://${aws_vpc_endpoint.ebs[0].dns_entry[0].dns_name}" },
+      { name = "AWS_ENDPOINT_URL_EBS", value = "https://${aws_vpc_endpoint.ebs_byo[0].dns_entry[0].dns_name}" },
     ] : [])
   }
 
@@ -518,6 +518,7 @@ resource "aws_cloudwatch_event_target" "daily" {
     aws_vpc_security_group_egress_rule.all,
     # Private DNS points the EBS API at the endpoint ENI; scanning before its ingress rule fails.
     aws_vpc_endpoint.ebs,
+    aws_vpc_endpoint.ebs_byo,
     aws_vpc_endpoint.s3,
     aws_vpc_security_group_ingress_rule.endpoints_https,
     aws_iam_role_policy.events,
@@ -591,6 +592,7 @@ resource "aws_lambda_invocation" "initial_scan" {
     aws_route_table_association.public,
     aws_vpc_security_group_egress_rule.all,
     aws_vpc_endpoint.ebs,
+    aws_vpc_endpoint.ebs_byo,
     aws_vpc_endpoint.s3,
     aws_vpc_security_group_ingress_rule.endpoints_https,
     aws_iam_role_policy.initial_scan,

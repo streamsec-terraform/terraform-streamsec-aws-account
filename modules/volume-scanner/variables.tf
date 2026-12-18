@@ -132,7 +132,7 @@ variable "create_scanner_vpc" {
 }
 
 variable "scanner_public_ip" {
-  description = "With create_scanner_vpc, run the scanner tasks in the public subnet with a public IP, with no NAT Gateway, Elastic IP, private subnet or VPC endpoints. Costs less, but the tasks get public IPs (behind an egress-only security group) and there is no stable egress IP to allowlist. Needs a scanner image that gives its worker tasks a public IP (COLLECTOR_ECS_ASSIGN_PUBLIC_IP); with an older one the workers cannot reach anything."
+  description = "With create_scanner_vpc, run the scanner tasks in the public subnet with a public IP, with no NAT Gateway, Elastic IP, private subnet or VPC endpoints. Costs less, but the tasks get public IPs (behind an egress-only security group) and there is no stable egress IP to allowlist. Needs a scanner image that gives its worker tasks a public IP (COLLECTOR_ECS_ASSIGN_PUBLIC_IP); with an older one the workers cannot reach anything. Its subnet takes the zone the NAT layout would, from the EBS endpoint service; create_ebs_vpc_endpoint = false skips that lookup on a fresh install."
   type        = bool
   default     = false
   nullable    = false

@@ -204,14 +204,29 @@ data "aws_vpc_endpoint_service" "s3" {
 }
 
 resource "aws_vpc_endpoint" "ebs" {
-  count = local.ebs_endpoint ? 1 : 0
+  count = local.create_ebs_endpoint ? 1 : 0
 
-  vpc_id            = local.scanner_vpc_id
+  vpc_id              = aws_vpc.this[0].id
+  service_name        = data.aws_vpc_endpoint_service.ebs[0].service_name
+  vpc_endpoint_type   = "Interface"
+  private_dns_enabled = true
+  subnet_ids          = [aws_subnet.private[0].id]
+  security_group_ids  = [aws_security_group.endpoints[0].id]
+
+  tags = merge(local.tags, { Name = "${local.regional_name}-ebs-endpoint" })
+}
+
+# Its own resource: the task definitions reference it, and their create_before_destroy
+# must not reach the private-DNS endpoint above, of which a VPC holds one.
+resource "aws_vpc_endpoint" "ebs_byo" {
+  count = local.byo_ebs_endpoint ? 1 : 0
+
+  vpc_id            = local.byo_vpc_id
   service_name      = data.aws_vpc_endpoint_service.ebs[0].service_name
   vpc_endpoint_type = "Interface"
-  # Off in a supplied VPC, whose other EBS clients keep the public endpoint.
-  private_dns_enabled = local.create_ebs_endpoint
-  subnet_ids          = local.create_ebs_endpoint ? [aws_subnet.private[0].id] : local.byo_endpoint_subnet_ids
+  # Off, so the VPC's other EBS clients keep the public endpoint.
+  private_dns_enabled = false
+  subnet_ids          = local.byo_endpoint_subnet_ids
   security_group_ids  = [aws_security_group.endpoints[0].id]
 
   tags = merge(local.tags, { Name = "${local.regional_name}-ebs-endpoint" })
@@ -396,12 +411,13 @@ locals {
 }
 
 locals {
-  # One supplied subnet per zone that offers the EBS endpoint; the first subnet when they are not looked up.
+  # The largest IPv4 subnet in each zone that offers the EBS endpoint, lowest ID on a tie;
+  # the first subnet when they are not looked up.
   byo_endpoint_subnets_by_az = {
-    for subnet in values(data.aws_subnet.byo) : subnet.availability_zone => subnet.id...
+    for subnet in local.byo_ipv4_subnets : subnet.availability_zone => format("%02d %s", tonumber(split("/", subnet.cidr_block)[1]), subnet.id)...
     if contains(local.endpoint_azs, subnet.availability_zone)
   }
-  byo_endpoint_subnet_ids = local.byo_validate ? [for az, ids in local.byo_endpoint_subnets_by_az : sort(ids)[0]] : slice(local.byo_subnet_ids, 0, min(1, length(local.byo_subnet_ids)))
+  byo_endpoint_subnet_ids = local.byo_validate ? [for az, keys in local.byo_endpoint_subnets_by_az : split(" ", sort(keys)[0])[1]] : slice(local.byo_subnet_ids, 0, min(1, length(local.byo_subnet_ids)))
 }
 
 resource "aws_vpc_security_group_egress_rule" "all" {
