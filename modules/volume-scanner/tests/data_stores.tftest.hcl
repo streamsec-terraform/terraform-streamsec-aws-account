@@ -686,3 +686,12 @@ run "data_store_types_refuses_none" {
 
   expect_failures = [var.data_store_types]
 }
+
+# A resource's ARN in data_exclusions is known only after apply; the plan must not need it.
+run "an_exclusion_known_only_after_apply_still_plans" {
+  command = plan
+
+  module {
+    source = "./tests/unknown_exclusion"
+  }
+}

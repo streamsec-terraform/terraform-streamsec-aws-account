@@ -68,61 +68,69 @@ locals {
     ]
   })
 
-  # data_exclusions as Deny statements on the data task role.
-  exclusion_accounts = [for e in var.data_exclusions : e if can(regex("^[0-9]{12}$", e))]
-  exclusion_names    = [for e in var.data_exclusions : e if !startswith(e, "arn:") && !contains(local.exclusion_accounts, e)]
-  exclusion_arns = [
+  # data_exclusions as Deny statements on the data task role, worked out per entry, so the
+  # number of policies follows the list's length, known at plan even when an entry isn't.
+  exclusion_entries = [
     for e in var.data_exclusions : {
-      arn      = e
-      service  = split(":", e)[2]
-      resource = join(":", slice(split(":", e), 5, length(split(":", e))))
-    } if startswith(e, "arn:") && length(split(":", e)) >= 6
+      accounts   = [for v in [e] : v if can(regex("^[0-9]{12}$", v))]
+      names      = [for v in [e] : v if !startswith(v, "arn:") && !can(regex("^[0-9]{12}$", v))]
+      short_arns = [for v in [e] : v if startswith(v, "arn:") && length(split(":", v)) < 6]
+      arns = [
+        for v in [e] : {
+          arn      = v
+          service  = split(":", v)[2]
+          resource = join(":", slice(split(":", v), 5, length(split(":", v))))
+        } if startswith(v, "arn:") && length(split(":", v)) >= 6
+      ]
+    }
   ]
   # An automated snapshot is rds:<id>-YYYY-MM-DD-HH-MM, so a database's name can't match another's.
   rds_automated_suffix = "-????-??-??-??-??"
-  exclusion_resources = {
-    DenyExcludedBuckets = concat(
-      [for n in local.exclusion_names : "arn:${local.partition}:s3:::${n}"],
-      [for a in local.exclusion_arns : a.arn if a.service == "s3" && length(regexall("/", a.resource)) == 0],
-    )
-    # A wildcard would match keys in other buckets too, so a pattern's objects are left to the bucket deny.
-    DenyExcludedObjects = concat(
-      [for n in local.exclusion_names : "arn:${local.partition}:s3:::${n}/*" if !can(regex("[*?]", n))],
-      [for a in local.exclusion_arns : "${a.arn}/*" if a.service == "s3" && !can(regex("[/*?]", a.resource))],
-      [for a in local.exclusion_arns : a.arn if a.service == "s3" && length(regexall("/", a.resource)) > 0],
-    )
-    # A Scan of an index is authorized on table/<name>/index/<index>; a trailing * already covers it.
-    DenyExcludedTables = flatten([
-      for t in concat(
-        [for n in local.exclusion_names : "arn:${local.partition}:dynamodb:*:*:table/${n}"],
-        [for a in local.exclusion_arns : a.arn if a.service == "dynamodb"],
-      ) : endswith(t, "*") ? [t] : [t, "${t}/*"]
-    ])
-    # RDS keeps identifiers in lower case, and IAM matches case-sensitively.
-    DenyExcludedSnapshots = concat(
-      [for n in local.exclusion_names : "arn:${local.partition}:rds:*:*:*snapshot:rds:${lower(n)}${local.rds_automated_suffix}"],
-      [
-        for a in local.exclusion_arns : join(":", concat(slice(split(":", a.arn), 0, 5), [
-          "${startswith(a.resource, "db:") ? "snapshot" : "cluster-snapshot"}:rds:${lower(split(":", a.resource)[1])}${local.rds_automated_suffix}"
-        ])) if a.service == "rds" && can(regex("^(db|cluster):.+$", a.resource))
-      ],
-    )
-    DenyExcludedAccountBuckets = local.exclusion_accounts
-    DenyExcludedAccounts = flatten([
-      for id in local.exclusion_accounts : [
-        "arn:${local.partition}:dynamodb:*:${id}:*",
-        "arn:${local.partition}:rds:*:${id}:*",
-        "arn:${local.partition}:iam::${id}:role/*",
-      ]
-    ])
-    DenyExcludedArns = concat(
-      [for e in var.data_exclusions : e if startswith(e, "arn:") && length(split(":", e)) < 6],
-      [
-        for a in local.exclusion_arns : a.arn
-        if !contains(["s3", "dynamodb"], a.service) && !(a.service == "rds" && can(regex("^(db|cluster):.+$", a.resource)))
-      ],
-    )
-  }
+  exclusion_values = [
+    for x in local.exclusion_entries : {
+      DenyExcludedBuckets = concat(
+        [for n in x.names : "arn:${local.partition}:s3:::${n}"],
+        [for a in x.arns : a.arn if a.service == "s3" && length(regexall("/", a.resource)) == 0],
+      )
+      # A wildcard would match keys in other buckets too, so a pattern's objects are left to the bucket deny.
+      DenyExcludedObjects = concat(
+        [for n in x.names : "arn:${local.partition}:s3:::${n}/*" if !can(regex("[*?]", n))],
+        [for a in x.arns : "${a.arn}/*" if a.service == "s3" && !can(regex("[/*?]", a.resource))],
+        [for a in x.arns : a.arn if a.service == "s3" && length(regexall("/", a.resource)) > 0],
+      )
+      # A Scan of an index is authorized on table/<name>/index/<index>; a trailing * already covers it.
+      DenyExcludedTables = flatten([
+        for t in concat(
+          [for n in x.names : "arn:${local.partition}:dynamodb:*:*:table/${n}"],
+          [for a in x.arns : a.arn if a.service == "dynamodb"],
+        ) : endswith(t, "*") ? [t] : [t, "${t}/*"]
+      ])
+      # RDS keeps identifiers in lower case, and IAM matches case-sensitively.
+      DenyExcludedSnapshots = concat(
+        [for n in x.names : "arn:${local.partition}:rds:*:*:*snapshot:rds:${lower(n)}${local.rds_automated_suffix}"],
+        [
+          for a in x.arns : join(":", concat(slice(split(":", a.arn), 0, 5), [
+            "${startswith(a.resource, "db:") ? "snapshot" : "cluster-snapshot"}:rds:${lower(split(":", a.resource)[1])}${local.rds_automated_suffix}"
+          ])) if a.service == "rds" && can(regex("^(db|cluster):.+$", a.resource))
+        ],
+      )
+      DenyExcludedAccountBuckets = x.accounts
+      DenyExcludedAccounts = flatten([
+        for id in x.accounts : [
+          "arn:${local.partition}:dynamodb:*:${id}:*",
+          "arn:${local.partition}:rds:*:${id}:*",
+          "arn:${local.partition}:iam::${id}:role/*",
+        ]
+      ])
+      DenyExcludedArns = concat(
+        x.short_arns,
+        [
+          for a in x.arns : a.arn
+          if !contains(["s3", "dynamodb"], a.service) && !(a.service == "rds" && can(regex("^(db|cluster):.+$", a.resource)))
+        ],
+      )
+    }
+  ]
   exclusion_actions = {
     DenyExcludedBuckets        = ["s3:ListBucket", "s3:GetBucket*", "s3:GetInventoryConfiguration"]
     DenyExcludedObjects        = ["s3:GetObject"]
@@ -132,29 +140,31 @@ locals {
     DenyExcludedAccounts       = ["dynamodb:Scan", "dynamodb:DescribeTable", "rds:StartExportTask", "sts:AssumeRole"]
     DenyExcludedArns           = ["s3:ListBucket", "s3:GetObject", "dynamodb:Scan", "rds:StartExportTask", "sts:AssumeRole"]
   }
-  # 25 values of at most 128 characters plus their ARN fit a managed policy's 6,144.
-  exclusion_chunks = chunklist(flatten([
-    for sid in keys(local.exclusion_actions) : [for value in local.exclusion_resources[sid] : { sid = sid, value = value }]
-  ]), 25)
+  # Five entries a policy: each makes at most five values, and 25 of up to 128 characters plus
+  # their ARN fit a managed policy's 6,144.
+  exclusion_entries_per_policy = 5
   # A condition can't be null in IAM, so the account statement is built apart.
   exclusion_policies = [
-    for chunk in local.exclusion_chunks : concat(
+    for chunk in [
+      for i in range(ceil(length(local.exclusion_values) / local.exclusion_entries_per_policy)) :
+      [for j, x in local.exclusion_values : x if floor(j / local.exclusion_entries_per_policy) == i]
+      ] : concat(
       [
-        for sid in distinct([for item in chunk : item.sid]) : {
+        for sid in keys(local.exclusion_actions) : {
           Sid      = sid
           Effect   = "Deny"
           Action   = local.exclusion_actions[sid]
-          Resource = [for item in chunk : item.value if item.sid == sid]
-        } if sid != "DenyExcludedAccountBuckets"
+          Resource = flatten([for x in chunk : x[sid]])
+        } if sid != "DenyExcludedAccountBuckets" && length(flatten([for x in chunk : x[sid]])) > 0
       ],
       [
-        for sid in distinct([for item in chunk : item.sid]) : {
+        for sid in ["DenyExcludedAccountBuckets"] : {
           Sid       = sid
           Effect    = "Deny"
           Action    = local.exclusion_actions[sid]
           Resource  = "*"
-          Condition = { StringEquals = { "s3:ResourceAccount" = [for item in chunk : item.value if item.sid == sid] } }
-        } if sid == "DenyExcludedAccountBuckets"
+          Condition = { StringEquals = { "s3:ResourceAccount" = flatten([for x in chunk : x[sid]]) } }
+        } if length(flatten([for x in chunk : x[sid]])) > 0
       ],
     )
   ]
@@ -419,7 +429,7 @@ resource "aws_iam_role_policy" "data_stores" {
 
 # data_exclusions, denied in managed policies: the role's inline policies share 10,240 characters.
 resource "aws_iam_policy" "data_exclusions" {
-  count = var.scan_data_stores ? length(local.exclusion_policies) : 0
+  count = var.scan_data_stores ? ceil(length(var.data_exclusions) / local.exclusion_entries_per_policy) : 0
 
   name   = "${local.regional_name}-data-exclusions-${count.index + 1}"
   policy = jsonencode({ Version = "2012-10-17", Statement = local.exclusion_policies[count.index] })
