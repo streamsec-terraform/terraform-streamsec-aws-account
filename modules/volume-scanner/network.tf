@@ -48,14 +48,21 @@ resource "aws_subnet" "public" {
   cidr_block        = local.scanner_public_subnet_cidr
   availability_zone = local.scanner_az
 
-  # False where the CloudFormation template sets true: only the NAT lives here.
+  # False where the CloudFormation template sets true: the public-IP layout's tasks ask for one.
   map_public_ip_on_launch = false
 
   tags = merge(local.tags, { Name = "${local.name}-public-subnet" })
+
+  lifecycle {
+    precondition {
+      condition     = !local.scanner_public_ip || local.scanner_public_subnet_capacity >= local.scanner_peak_task_count
+      error_message = "max_concurrent_shards = ${var.max_concurrent_shards} needs ${local.scanner_peak_task_count} concurrent task ENIs, but the public subnet ${local.scanner_public_subnet_cidr} holds only ${local.scanner_public_subnet_capacity}. Widen scanner_vpc_cidr or lower max_concurrent_shards."
+    }
+  }
 }
 
 resource "aws_subnet" "private" {
-  count = var.create_scanner_vpc ? 1 : 0
+  count = local.create_nat ? 1 : 0
 
   vpc_id                  = aws_vpc.this[0].id
   cidr_block              = local.scanner_private_subnet_cidr
@@ -104,7 +111,7 @@ resource "aws_route_table_association" "public" {
 
 # Stable across NAT replacements, so customers can allowlist one egress IP.
 resource "aws_eip" "nat" {
-  count = var.create_scanner_vpc ? 1 : 0
+  count = local.create_nat ? 1 : 0
 
   domain = "vpc"
 
@@ -115,7 +122,7 @@ resource "aws_eip" "nat" {
 }
 
 resource "aws_nat_gateway" "this" {
-  count = var.create_scanner_vpc ? 1 : 0
+  count = local.create_nat ? 1 : 0
 
   allocation_id = aws_eip.nat[0].id
   subnet_id     = aws_subnet.public[0].id
@@ -131,7 +138,7 @@ resource "aws_nat_gateway" "this" {
 }
 
 resource "aws_route_table" "private" {
-  count = var.create_scanner_vpc ? 1 : 0
+  count = local.create_nat ? 1 : 0
 
   vpc_id = aws_vpc.this[0].id
 
@@ -139,7 +146,7 @@ resource "aws_route_table" "private" {
 }
 
 resource "aws_route" "private_nat" {
-  count = var.create_scanner_vpc ? 1 : 0
+  count = local.create_nat ? 1 : 0
 
   route_table_id         = aws_route_table.private[0].id
   destination_cidr_block = "0.0.0.0/0"
@@ -147,7 +154,7 @@ resource "aws_route" "private_nat" {
 }
 
 resource "aws_route_table_association" "private" {
-  count = var.create_scanner_vpc ? 1 : 0
+  count = local.create_nat ? 1 : 0
 
   route_table_id = aws_route_table.private[0].id
   subnet_id      = aws_subnet.private[0].id
@@ -158,17 +165,17 @@ resource "aws_route_table_association" "private" {
 ################################################################################
 
 resource "aws_security_group" "endpoints" {
-  count = local.create_ebs_endpoint ? 1 : 0
+  count = local.ebs_endpoint ? 1 : 0
 
   name        = "${local.regional_name}-vpce-sg"
   description = "Stream Security EBS Scanner - HTTPS from the scanner tasks to the VPC endpoints"
-  vpc_id      = aws_vpc.this[0].id
+  vpc_id      = local.scanner_vpc_id
 
   tags = merge(local.tags, { Name = "${local.regional_name}-vpce-sg" })
 }
 
 resource "aws_vpc_security_group_ingress_rule" "endpoints_https" {
-  count = local.create_ebs_endpoint ? 1 : 0
+  count = local.ebs_endpoint ? 1 : 0
 
   security_group_id            = aws_security_group.endpoints[0].id
   description                  = "HTTPS from the scanner tasks"
@@ -180,7 +187,7 @@ resource "aws_vpc_security_group_ingress_rule" "endpoints_https" {
 
 # Looked up so a region without the service fails at plan, before billing starts.
 data "aws_vpc_endpoint_service" "ebs" {
-  count = local.create_ebs_endpoint ? 1 : 0
+  count = local.ebs_endpoint ? 1 : 0
 
   # service_name, not the `service` shorthand: aws-cn names carry a "cn." prefix.
   service_name = "${local.vpc_endpoint_service_prefix}com.amazonaws.${local.region}.ebs"
@@ -197,13 +204,14 @@ data "aws_vpc_endpoint_service" "s3" {
 }
 
 resource "aws_vpc_endpoint" "ebs" {
-  count = local.create_ebs_endpoint ? 1 : 0
+  count = local.ebs_endpoint ? 1 : 0
 
-  vpc_id              = aws_vpc.this[0].id
-  service_name        = data.aws_vpc_endpoint_service.ebs[0].service_name
-  vpc_endpoint_type   = "Interface"
-  private_dns_enabled = true
-  subnet_ids          = [aws_subnet.private[0].id]
+  vpc_id            = local.scanner_vpc_id
+  service_name      = data.aws_vpc_endpoint_service.ebs[0].service_name
+  vpc_endpoint_type = "Interface"
+  # Off in a supplied VPC, whose other EBS clients keep the public endpoint.
+  private_dns_enabled = local.create_ebs_endpoint
+  subnet_ids          = local.create_ebs_endpoint ? [aws_subnet.private[0].id] : local.byo_endpoint_subnet_ids
   security_group_ids  = [aws_security_group.endpoints[0].id]
 
   tags = merge(local.tags, { Name = "${local.regional_name}-ebs-endpoint" })
@@ -293,8 +301,18 @@ resource "aws_security_group" "this" {
     }
 
     precondition {
-      condition     = var.create_scanner_vpc || var.create_ebs_vpc_endpoint != true
-      error_message = "create_ebs_vpc_endpoint = true is ignored when create_scanner_vpc = false: the module does not create endpoints in a VPC it does not own. Leave it unset and add an EBS Direct API interface endpoint to your own VPC."
+      condition     = var.create_scanner_vpc || !var.scanner_public_ip
+      error_message = "scanner_public_ip = true needs create_scanner_vpc = true: supplied subnets must route through a NAT or similar egress."
+    }
+
+    precondition {
+      condition     = !local.scanner_public_ip || var.create_ebs_vpc_endpoint != true
+      error_message = "create_ebs_vpc_endpoint = true has no NAT Gateway to bypass with scanner_public_ip = true. Leave it unset."
+    }
+
+    precondition {
+      condition     = !local.byo_ebs_endpoint || !local.byo_validate || length(local.byo_endpoint_subnet_ids) > 0
+      error_message = "create_ebs_vpc_endpoint = true, but none of the supplied subnets is in an availability zone that offers the EBS Direct API endpoint service. Leave it unset, or add a subnet in a zone that does."
     }
 
     precondition {
@@ -375,6 +393,15 @@ locals {
     for key, subnet in data.aws_subnet.byo : subnet.id
     if length(regexall("^${local.region}[a-z]$", subnet.availability_zone)) == 0
   ]
+}
+
+locals {
+  # One supplied subnet per zone that offers the EBS endpoint; the first subnet when they are not looked up.
+  byo_endpoint_subnets_by_az = {
+    for subnet in values(data.aws_subnet.byo) : subnet.availability_zone => subnet.id...
+    if contains(local.endpoint_azs, subnet.availability_zone)
+  }
+  byo_endpoint_subnet_ids = local.byo_validate ? [for az, ids in local.byo_endpoint_subnets_by_az : sort(ids)[0]] : slice(local.byo_subnet_ids, 0, min(1, length(local.byo_subnet_ids)))
 }
 
 resource "aws_vpc_security_group_egress_rule" "all" {
