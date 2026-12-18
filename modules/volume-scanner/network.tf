@@ -326,7 +326,7 @@ resource "aws_security_group" "this" {
       # too and told the operator to "supply larger subnets", which cannot fix a
       # subnet with no IPv4 CIDR. The IPv6 precondition below is the real report.
       condition     = !local.byo_validate || length(local.byo_subnets) == 0 || length(local.byo_ipv4_subnets) == 0 || local.byo_min_free_ips >= local.scanner_peak_task_count
-      error_message = "max_concurrent_shards = ${var.max_concurrent_shards} needs ${local.scanner_peak_task_count} concurrent task ENIs that can all land in one subnet, but the smallest supplied subnet is sized for only ${local.byo_min_free_ips} addresses after AWS's five reserved. Supply larger subnets, or lower max_concurrent_shards."
+      error_message = "max_concurrent_shards = ${var.max_concurrent_shards} needs ${local.scanner_peak_task_count} concurrent task ENIs that can all land in one subnet, but the smallest supplied subnet is sized for only ${local.byo_min_free_ips} addresses after AWS's five reserved${local.byo_ebs_endpoint ? " and the EBS endpoint's" : ""}. Supply larger subnets, or lower max_concurrent_shards."
     }
 
     # coalesce, NOT try: one([]) is null and try() catches errors, not nulls, so
@@ -384,7 +384,7 @@ locals {
   # one subnet. From the CIDR, not available_ip_address_count, which is live.
   byo_min_free_ips = local.byo_validate && length(local.byo_ipv4_subnets) > 0 ? min([
     for subnet in local.byo_ipv4_subnets :
-    pow(2, 32 - tonumber(split("/", subnet.cidr_block)[1])) - 5
+    pow(2, 32 - tonumber(split("/", subnet.cidr_block)[1])) - 5 - (local.byo_ebs_endpoint ? 1 : 0)
   ]...) : 0
 
   # Fargate is not offered in Local Zones or Wavelength zones, whose names carry an

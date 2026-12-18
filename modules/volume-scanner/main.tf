@@ -349,6 +349,7 @@ locals {
       # The orchestrator's children need a public IP too, with no NAT.
       { name = "COLLECTOR_ECS_ASSIGN_PUBLIC_IP", value = "true" },
       ] : [], local.byo_ebs_endpoint ? [
+      # The regional name comes first, ahead of the zonal ones.
       { name = "AWS_ENDPOINT_URL_EBS", value = "https://${aws_vpc_endpoint.ebs[0].dns_entry[0].dns_name}" },
     ] : [])
   }

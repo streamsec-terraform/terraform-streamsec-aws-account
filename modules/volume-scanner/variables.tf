@@ -132,7 +132,7 @@ variable "create_scanner_vpc" {
 }
 
 variable "scanner_public_ip" {
-  description = "With create_scanner_vpc, run the scanner tasks in the public subnet with a public IP, with no NAT Gateway, Elastic IP, private subnet or VPC endpoints. Costs less, but the tasks get public IPs (behind an egress-only security group) and there is no stable egress IP to allowlist."
+  description = "With create_scanner_vpc, run the scanner tasks in the public subnet with a public IP, with no NAT Gateway, Elastic IP, private subnet or VPC endpoints. Costs less, but the tasks get public IPs (behind an egress-only security group) and there is no stable egress IP to allowlist. Needs a scanner image that gives its worker tasks a public IP (COLLECTOR_ECS_ASSIGN_PUBLIC_IP); with an older one the workers cannot reach anything."
   type        = bool
   default     = false
   nullable    = false
@@ -223,11 +223,11 @@ variable "scanner_vpc_cidr" {
 }
 
 variable "create_ebs_vpc_endpoint" {
-  description = "Create the EBS Direct API interface endpoint so snapshot block reads bypass the NAT Gateway, which is the bulk of the scanner's egress. On by default when the module creates the VPC with a NAT Gateway. With create_scanner_vpc = false, true adds one to your VPC without private DNS, which only the scanner uses."
+  description = "Create the EBS Direct API interface endpoint so snapshot block reads bypass the NAT Gateway, which is the bulk of the scanner's egress. On by default when the module creates the VPC with a NAT Gateway. With create_scanner_vpc = false, true adds one to your VPC without private DNS, which only the scanner uses. With validate_subnet_egress = false it goes in the first subnet, whose zone must offer it."
   type        = bool
 
   # Tri-state: null means on when the module owns the VPC, off otherwise; an explicit
-  # true with bring-your-own subnets gets a precondition.
+  # true with bring-your-own subnets adds one without private DNS.
   default = null
 }
 

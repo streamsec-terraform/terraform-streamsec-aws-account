@@ -478,6 +478,32 @@ run "byo_ebs_endpoint_is_the_scanners_alone" {
   }
 }
 
+# Without the subnet lookups the endpoint takes the first supplied subnet.
+run "byo_ebs_endpoint_without_validation_takes_the_first_subnet" {
+  command = plan
+
+  variables {
+    create_scanner_vpc      = false
+    vpc_id                  = "vpc-scanner"
+    subnet_ids              = ["subnet-private-a", "subnet-private-b"]
+    create_ebs_vpc_endpoint = true
+    validate_subnet_egress  = false
+  }
+
+  override_resource {
+    target          = aws_vpc_endpoint.ebs[0]
+    override_during = plan
+    values = {
+      dns_entry = [{ dns_name = "vpce-0abc.ebs.us-east-1.vpce.amazonaws.com", hosted_zone_id = "Z1" }]
+    }
+  }
+
+  assert {
+    condition     = aws_vpc_endpoint.ebs[0].subnet_ids == toset(["subnet-private-a"])
+    error_message = "Without validation the endpoint must take the first supplied subnet."
+  }
+}
+
 run "byo_ebs_endpoint_needs_a_subnet_in_a_zone_that_offers_it" {
   command = plan
 
