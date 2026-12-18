@@ -160,7 +160,8 @@ locals {
   ]
 
   data_stores_network = local.scan_dynamodb && var.create_scanner_vpc
-  check_s3_route      = local.scan_s3 && local.byo_validate
+  # Database exports are read from S3 too.
+  check_s3_route = (local.scan_s3 || local.scan_rds) && local.byo_validate
 }
 
 module "data_export" {
@@ -377,7 +378,7 @@ resource "aws_iam_role_policy" "data_stores" {
         Sid      = "ReadExports"
         Effect   = "Allow"
         Action   = ["s3:ListBucket", "s3:GetObject"]
-        Resource = try([module.data_export[0].bucket_arn, "${module.data_export[0].bucket_arn}/*"], null)
+        Resource = concat(module.data_export[*].bucket_arn, formatlist("%s/*", module.data_export[*].bucket_arn))
       },
       {
         Sid       = "DecryptExports"
@@ -390,7 +391,7 @@ resource "aws_iam_role_policy" "data_stores" {
         Sid      = "CleanUpExports"
         Effect   = "Allow"
         Action   = "s3:DeleteObject"
-        Resource = try("${module.data_export[0].bucket_arn}/*", null)
+        Resource = one(formatlist("%s/*", module.data_export[*].bucket_arn))
       },
       # The opt-out tag. A bucket's binds only with S3 ABAC on and a database's only once
       # copied to its snapshots, so the scanner also skips tagged stores itself.

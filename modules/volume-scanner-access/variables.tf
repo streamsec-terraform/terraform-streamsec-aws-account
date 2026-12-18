@@ -17,14 +17,14 @@ variable "tags" {
 }
 
 variable "scan_data_stores" {
-  description = "Let the hub's scanner sample this account's S3 buckets, DynamoDB tables and RDS databases for sensitive data, read only. Databases are read from exports of their automated snapshots, never restored. Adds a data role, which only the hub's data scanner can assume, and an export bucket, role and KMS key in each of data_export_regions. Stores tagged stream-data-scan = off are skipped."
+  description = "Let the hub's scanner sample this account's S3 buckets, DynamoDB tables and RDS databases for sensitive data, read only. Databases are read from exports of their automated snapshots, never restored. Adds a data role, which only the hub's data scanner can assume, and, with rds in data_store_types, an export bucket, role and KMS key in each of data_export_regions. Stores tagged stream-data-scan = off are skipped."
   type        = bool
   default     = false
   nullable    = false
 }
 
 variable "data_store_types" {
-  description = "With scan_data_stores: the store types the hub may read in this account, of s3, dynamodb and rds. Only their permissions are granted; export sets are created only with rds."
+  description = "With scan_data_stores: the store types the hub may read in this account, of s3, dynamodb and rds. Only their permissions are granted; export sets are created only with rds. Keep them the same as the hub's: the hub's data_store_types decides what is scanned, and a type left out here shows as unreadable."
   type        = set(string)
   default     = ["s3", "dynamodb", "rds"]
   nullable    = false

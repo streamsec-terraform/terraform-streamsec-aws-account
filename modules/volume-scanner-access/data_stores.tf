@@ -209,6 +209,8 @@ resource "aws_iam_role_policy" "data_stores" {
           "arn:${local.partition}:s3:::streamsec-spoke-data-export-${local.account_id}-*",
           "arn:${local.partition}:s3:::streamsec-spoke-data-export-${local.account_id}-*/*",
         ]
+        # Bucket names are global: only this account's.
+        Condition = { StringEquals = { "s3:ResourceAccount" = local.account_id } }
       },
       {
         Sid      = "DecryptExports"
@@ -221,10 +223,11 @@ resource "aws_iam_role_policy" "data_stores" {
         }
       },
       {
-        Sid      = "CleanUpExports"
-        Effect   = "Allow"
-        Action   = "s3:DeleteObject"
-        Resource = "arn:${local.partition}:s3:::streamsec-spoke-data-export-${local.account_id}-*/*"
+        Sid       = "CleanUpExports"
+        Effect    = "Allow"
+        Action    = "s3:DeleteObject"
+        Resource  = "arn:${local.partition}:s3:::streamsec-spoke-data-export-${local.account_id}-*/*"
+        Condition = { StringEquals = { "s3:ResourceAccount" = local.account_id } }
       },
       {
         Sid       = "DenyOptedOutObjects"

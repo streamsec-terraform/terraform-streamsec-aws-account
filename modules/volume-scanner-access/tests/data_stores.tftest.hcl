@@ -154,9 +154,11 @@ run "data_stores_on_export_in_the_providers_region" {
     condition = jsonencode({
       for statement in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement :
       statement.Sid => statement.Condition
-      if !contains(["DataStoresList", "DynamoDBRead", "ExportAutomatedSnapshots", "ReadExports", "CleanUpExports"], statement.Sid)
+      if !contains(["DataStoresList", "DynamoDBRead", "ExportAutomatedSnapshots"], statement.Sid)
       }) == jsonencode({
       S3Read            = { StringEquals = { "s3:ResourceAccount" = "444455556666" } }
+      ReadExports       = { StringEquals = { "s3:ResourceAccount" = "444455556666" } }
+      CleanUpExports    = { StringEquals = { "s3:ResourceAccount" = "444455556666" } }
       DecryptDataStores = { StringLike = { "kms:ViaService" = ["s3.*.amazonaws.com", "dynamodb.*.amazonaws.com"] } }
       PassExportRole    = { StringEquals = { "iam:PassedToService" = "rds.amazonaws.com" } }
       ExportKeyGrant = {
@@ -182,7 +184,7 @@ run "data_stores_on_export_in_the_providers_region" {
       DenyOptedOutObjects = { StringEqualsIgnoreCase = { "s3:ExistingObjectTag/stream-data-scan" = "off" } }
       DenyOptedOutStores  = { StringEqualsIgnoreCase = { "aws:ResourceTag/stream-data-scan" = "off" } }
     })
-    error_message = "This account's buckets, keys only through S3, DynamoDB and RDS, export keys by alias, and the stream-data-scan = off opt-out."
+    error_message = "This account's buckets, export buckets and keys only, keys only through S3, DynamoDB and RDS, and the stream-data-scan = off opt-out."
   }
 }
 

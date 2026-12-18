@@ -584,6 +584,44 @@ run "s3_only_reads_no_tables" {
   }
 }
 
+run "dynamodb_only_reads_no_buckets" {
+  command = plan
+
+  variables {
+    scan_data_stores = true
+    data_store_types = ["dynamodb"]
+  }
+
+  assert {
+    condition = alltrue([
+      [for s in jsondecode(aws_iam_role_policy.data_plan[0].policy).Statement : s.Sid] == ["ListTables"],
+      [for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Sid] == ["DataStoresList", "DynamoDBRead", "DecryptDataStores", "DenyOptedOutStores"],
+      jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement[2].Condition.StringEquals["kms:ViaService"] == ["dynamodb.us-east-1.amazonaws.com"],
+      length(aws_vpc_endpoint.dynamodb) == 1,
+      length(module.data_export) == 0,
+    ])
+    error_message = "With dynamodb alone, only tables are listed, read and decrypted, through the DynamoDB endpoint."
+  }
+}
+
+# Database exports are read from S3, so their route is checked too.
+run "rds_only_in_own_subnets_checks_the_s3_route" {
+  command = plan
+
+  variables {
+    scan_data_stores   = true
+    data_store_types   = ["rds"]
+    create_scanner_vpc = false
+    vpc_id             = "vpc-scanner"
+    subnet_ids         = ["subnet-private-a"]
+  }
+
+  assert {
+    condition     = output.data_stores_s3_route == "Every subnet reaches S3 through a gateway endpoint."
+    error_message = "With rds alone, the subnets' S3 route must still be checked."
+  }
+}
+
 # apply: the export set's ARNs, which the policy names, are known only then.
 run "rds_only_reads_no_buckets_or_tables" {
   command = apply

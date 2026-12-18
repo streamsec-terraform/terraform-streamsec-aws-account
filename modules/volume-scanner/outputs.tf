@@ -69,10 +69,10 @@ output "collection_token_secret_name" {
 }
 
 output "data_stores_s3_route" {
-  description = "With scan_data_stores in your own subnets and validate_subnet_egress on: whether they reach S3 through a gateway endpoint, which bills no data; another path may be billed per GB. Null otherwise."
+  description = "With scan_data_stores (s3 or rds) in your own subnets and validate_subnet_egress on: whether they reach S3 through a gateway endpoint, which bills no data; another path may be billed per GB. Null otherwise."
   value = !local.check_s3_route ? null : (
     length(local.byo_subnets_without_s3_route) == 0
     ? "Every subnet reaches S3 through a gateway endpoint."
-    : "${join(", ", local.byo_subnets_without_s3_route)}: no S3 gateway endpoint in their route tables, so sampled S3 data takes another path, which may be billed per GB (a NAT gateway is). Add an S3 gateway endpoint to their route tables."
+    : "${join(", ", local.byo_subnets_without_s3_route)}: no S3 gateway endpoint in their route tables, so sampled S3 data and database exports take another path, which may be billed per GB (a NAT gateway is). Add an S3 gateway endpoint to their route tables."
   )
 }
