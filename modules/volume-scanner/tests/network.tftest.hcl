@@ -424,7 +424,8 @@ run "vpc_endpoints_are_created_by_default" {
 # With supplied subnets the endpoint is opt-in and has no private DNS, so the VPC's
 # other EBS clients keep the public endpoint; the scanner is pointed at this one.
 run "byo_ebs_endpoint_is_the_scanners_alone" {
-  command = plan
+  # Applied, so the mocked endpoint has its DNS name.
+  command = apply
 
   variables {
     create_scanner_vpc      = false
@@ -446,8 +447,7 @@ run "byo_ebs_endpoint_is_the_scanners_alone" {
     values = { id = "subnet-private-c", vpc_id = "vpc-scanner", cidr_block = "10.0.2.0/24", availability_zone = "us-east-1b" }
   }
   override_resource {
-    target          = aws_vpc_endpoint.ebs[0]
-    override_during = plan
+    target = aws_vpc_endpoint.ebs[0]
     values = {
       dns_entry = [{ dns_name = "vpce-0abc.ebs.us-east-1.vpce.amazonaws.com", hosted_zone_id = "Z1" }]
     }
@@ -480,7 +480,8 @@ run "byo_ebs_endpoint_is_the_scanners_alone" {
 
 # Without the subnet lookups the endpoint takes the first supplied subnet.
 run "byo_ebs_endpoint_without_validation_takes_the_first_subnet" {
-  command = plan
+  # Applied, so the mocked endpoint has its DNS name.
+  command = apply
 
   variables {
     create_scanner_vpc      = false
@@ -491,8 +492,7 @@ run "byo_ebs_endpoint_without_validation_takes_the_first_subnet" {
   }
 
   override_resource {
-    target          = aws_vpc_endpoint.ebs[0]
-    override_during = plan
+    target = aws_vpc_endpoint.ebs[0]
     values = {
       dns_entry = [{ dns_name = "vpce-0abc.ebs.us-east-1.vpce.amazonaws.com", hosted_zone_id = "Z1" }]
     }
@@ -522,8 +522,7 @@ run "byo_ebs_endpoint_needs_a_subnet_in_a_zone_that_offers_it" {
     }
   }
   override_resource {
-    target          = aws_vpc_endpoint.ebs[0]
-    override_during = plan
+    target = aws_vpc_endpoint.ebs[0]
     values = {
       dns_entry = [{ dns_name = "vpce-0abc.ebs.us-east-1.vpce.amazonaws.com", hosted_zone_id = "Z1" }]
     }
@@ -548,6 +547,28 @@ run "scanner_az_comes_from_the_endpoint_service_zones" {
   assert {
     condition     = aws_subnet.private[0].availability_zone == "us-east-1b"
     error_message = "The subnet must land in an AZ the EBS endpoint service serves."
+  }
+}
+
+# Switching layouts must not move the public subnet to another zone.
+run "public_ip_layout_keeps_the_nat_layouts_zone" {
+  command = plan
+
+  variables {
+    scanner_public_ip = true
+  }
+
+  override_data {
+    target = data.aws_vpc_endpoint_service.ebs[0]
+    values = {
+      service_name       = "com.amazonaws.us-east-1.resolved"
+      availability_zones = ["us-east-1b"]
+    }
+  }
+
+  assert {
+    condition     = aws_subnet.public[0].availability_zone == "us-east-1b"
+    error_message = "The public-IP layout must pick the zone the NAT layout picks."
   }
 }
 

@@ -113,9 +113,11 @@ locals {
   ebs_endpoint     = local.create_ebs_endpoint || local.byo_ebs_endpoint
 
   # The endpoint service is not offered in every AZ, so intersect rather than taking names[0].
+  # Both layouts pick the same zone, so switching between them keeps the public subnet.
+  ebs_az        = var.create_scanner_vpc && coalesce(var.create_ebs_vpc_endpoint, true)
   available_azs = var.create_scanner_vpc ? data.aws_availability_zones.available[0].names : []
-  endpoint_azs  = local.ebs_endpoint ? data.aws_vpc_endpoint_service.ebs[0].availability_zones : []
-  candidate_azs = local.create_ebs_endpoint ? sort(tolist(setintersection(toset(local.available_azs), toset(local.endpoint_azs)))) : local.available_azs
+  endpoint_azs  = local.ebs_endpoint || local.ebs_az ? data.aws_vpc_endpoint_service.ebs[0].availability_zones : []
+  candidate_azs = local.ebs_az ? sort(tolist(setintersection(toset(local.available_azs), toset(local.endpoint_azs)))) : local.available_azs
   scanner_az    = var.create_scanner_vpc ? try(local.candidate_azs[0], local.available_azs[0]) : null
 
   # aws-cn VPC endpoint service names carry a "cn." prefix.
