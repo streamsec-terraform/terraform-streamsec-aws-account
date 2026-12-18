@@ -15,7 +15,7 @@ Both accounts must already be integrated with Stream Security. Each spoke needs 
 |------|---------|
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.3 |
 | <a name="requirement_aws"></a> [aws](#requirement\_aws) | >= 6.0 |
-| <a name="requirement_streamsec"></a> [streamsec](#requirement\_streamsec) | >= 1.14.0 |
+| <a name="requirement_streamsec"></a> [streamsec](#requirement\_streamsec) | >= 1.17.0 |
 
 ## Providers
 
@@ -23,7 +23,7 @@ Both accounts must already be integrated with Stream Security. Each spoke needs 
 |------|---------|
 | <a name="provider_aws.hub"></a> [aws.hub](#provider\_aws.hub) | >= 6.0 |
 | <a name="provider_aws.spoke"></a> [aws.spoke](#provider\_aws.spoke) | >= 6.0 |
-| <a name="provider_streamsec"></a> [streamsec](#provider\_streamsec) | >= 1.14.0 |
+| <a name="provider_streamsec"></a> [streamsec](#provider\_streamsec) | >= 1.17.0 |
 
 ## Modules
 

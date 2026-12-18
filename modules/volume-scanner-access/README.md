@@ -37,6 +37,10 @@ module "scanner_access" {
 - **Encrypted volumes.** A KMS key whose key policy does not delegate to IAM (a restrictive custom policy, or a key in another account) must grant `StreamScannerSpokeRole` itself.
 - **Removing access.** Remove the account from the hub's coverage, then destroy this module. The hub stops scanning the account at its next scan.
 
+## Data stores (off by default)
+
+`scan_data_stores = true` lets the hub's scanner sample this account's S3 buckets, DynamoDB tables and RDS databases, read only, as it does [in its own account](../volume-scanner/README.md#data-stores-off-by-default). The module adds the role `StreamScannerSpokeDataRole` with the inline policy `StreamScannerDataStores`; only the hub's data task role can assume it, so the hub's other scanner tasks can't read data. `data_store_types` limits it to the chosen types; keep them the same as the hub's, whose types decide what is scanned (a type left out here shows as unreadable). With `rds`, it also adds, in each of `data_export_regions` (by default the provider's region), the export bucket `streamsec-spoke-data-export-<account id>-<region>`, its KMS key and the role RDS exports as. RDS exports a snapshot only to a bucket in its own region, so list every region where the hub scans this account and you have databases.
+
 <!-- BEGIN_TF_DOCS -->
 ## Requirements
 
@@ -55,24 +59,32 @@ module "scanner_access" {
 
 ## Modules
 
-No modules.
+| Name | Source | Version |
+|------|--------|---------|
+| <a name="module_data_export"></a> [data\_export](#module\_data\_export) | ../data-export | n/a |
 
 ## Resources
 
 | Name | Type |
 |------|------|
+| [aws_iam_role.data](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
 | [aws_iam_role.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
+| [aws_iam_role_policy.data_stores](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy) | resource |
 | [aws_iam_role_policy.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy) | resource |
 | [streamsec_aws_scanner_access_ack.this](https://registry.terraform.io/providers/streamsec-terraform/streamsec/latest/docs/resources/aws_scanner_access_ack) | resource |
 | [aws_caller_identity.current](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/caller_identity) | data source |
 | [aws_partition.current](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/partition) | data source |
+| [aws_region.current](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/region) | data source |
 | [streamsec_aws_scanner_hub_access.this](https://registry.terraform.io/providers/streamsec-terraform/streamsec/latest/docs/data-sources/aws_scanner_hub_access) | data source |
 
 ## Inputs
 
 | Name | Description | Type | Default | Required |
 |------|-------------|------|---------|:--------:|
+| <a name="input_data_export_regions"></a> [data\_export\_regions](#input\_data\_export\_regions) | With scan\_data\_stores and rds in data\_store\_types: the Regions where the hub may export this account's RDS snapshots, those where it scans this account. Each gets an export bucket, role and KMS key (about $1 a month for the key). Empty means the provider's Region. | `list(string)` | `[]` | no |
+| <a name="input_data_store_types"></a> [data\_store\_types](#input\_data\_store\_types) | With scan\_data\_stores: the store types the hub may read in this account, of s3, dynamodb and rds. Only their permissions are granted; export sets are created only with rds. Keep them the same as the hub's: the hub's data\_store\_types decides what is scanned, and a type left out here shows as unreadable. | `set(string)` | <pre>[<br/>  "s3",<br/>  "dynamodb",<br/>  "rds"<br/>]</pre> | no |
 | <a name="input_hub_account_id"></a> [hub\_account\_id](#input\_hub\_account\_id) | Stream Security id of the hub: the integrated AWS account whose volume scanner scans this one (streamsec\_aws\_account's id, not the 12-digit AWS account id). | `string` | n/a | yes |
+| <a name="input_scan_data_stores"></a> [scan\_data\_stores](#input\_scan\_data\_stores) | Let the hub's scanner sample this account's S3 buckets, DynamoDB tables and RDS databases for sensitive data, read only. Databases are read from exports of their automated snapshots, never restored. Adds a data role, which only the hub's data scanner can assume, and, with rds in data\_store\_types, an export bucket, role and KMS key in each of data\_export\_regions. Stores tagged stream-data-scan = off are skipped. | `bool` | `false` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | A map of additional tags to add to the IAM role | `map(string)` | `{}` | no |
 
 ## Outputs

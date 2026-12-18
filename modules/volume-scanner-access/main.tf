@@ -157,7 +157,7 @@ resource "aws_iam_role_policy" "this" {
 }
 
 # Tells Stream this account's access is in place, and on destroy that it is gone. After
-# the role and its policy, so it is created last and destroyed first.
+# the role and its policies, so it is created last and destroyed first.
 resource "streamsec_aws_scanner_access_ack" "this" {
   hub_account_id         = local.hub_account_id
   spoke_cloud_account_id = data.aws_caller_identity.current.account_id
@@ -165,5 +165,9 @@ resource "streamsec_aws_scanner_access_ack" "this" {
   depends_on = [
     aws_iam_role.this,
     aws_iam_role_policy.this,
+    # With scan_data_stores: the data role and policy, and the export sets.
+    aws_iam_role.data,
+    aws_iam_role_policy.data_stores,
+    module.data_export,
   ]
 }

@@ -308,7 +308,7 @@ locals {
   }
 
   scanner_environment = {
-    for role, task_def_arn in local.scanner_task_def_arn_env : role => [
+    for role, task_def_arn in local.scanner_task_def_arn_env : role => concat([
       { name = "COLLECTOR_TENANT_NAME", value = local.tenant_name },
       { name = "COLLECTOR_CUSTOMER_ID", value = local.customer_id },
       { name = "COLLECTOR_REGION", value = local.region },
@@ -337,7 +337,7 @@ locals {
       { name = "COLLECTOR_ECS_CAPACITY_PROVIDER", value = "FARGATE_SPOT" },
       { name = "COLLECTOR_ECS_RETRY_CPU", value = local.retry_cpu },
       { name = "COLLECTOR_ECS_RETRY_MEMORY", value = local.retry_memory },
-    ]
+    ], local.data_stores_environment)
   }
 
   scanner_container = {
@@ -438,7 +438,8 @@ resource "aws_ecs_task_definition" "this" {
   network_mode             = "awsvpc"
   requires_compatibilities = ["FARGATE"]
   execution_role_arn       = aws_iam_role.execution.arn
-  task_role_arn            = aws_iam_role.task.arn
+  # With scan_data_stores, its own role, so workers can't start a data child.
+  task_role_arn = coalesce(one(aws_iam_role.orchestrator[*].arn), aws_iam_role.task.arn)
 
   container_definitions = jsonencode([merge(local.scanner_container, {
     environment = local.scanner_environment["orchestrator"]
@@ -507,6 +508,14 @@ resource "aws_cloudwatch_event_target" "daily" {
     aws_iam_role_policy.orchestrator,
     aws_iam_role_policy.execution_secrets,
     aws_iam_role_policy_attachment.execution,
+    # With scan_data_stores: the data policy, the export set and the DynamoDB endpoint.
+    aws_iam_role_policy.data_stores,
+    aws_iam_role_policy.data_plan,
+    aws_iam_role_policy.data_task_spokes,
+    aws_iam_role_policy.orchestrator_scan,
+    aws_iam_role_policy_attachment.data_exclusions,
+    module.data_export,
+    aws_vpc_endpoint.dynamodb,
   ]
 }
 
@@ -594,6 +603,9 @@ resource "streamsec_aws_volume_scanner_ack" "this" {
   account_id     = data.streamsec_aws_account.this.id
   region         = local.region
   module_version = local.module_version
+  # Null when off, so an install without data stores sends what it did before.
+  scan_data_stores = var.scan_data_stores ? true : null
+  data_store_types = var.scan_data_stores ? var.data_store_types : null
 
   depends_on = [
     aws_cloudwatch_event_target.daily,
