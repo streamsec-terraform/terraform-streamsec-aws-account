@@ -7,15 +7,39 @@ locals {
   # one. Lowercase: bucket names take nothing else.
   data_export_name = lower("${local.name_prefix}streamsec-data-export")
 
+  # data_store_types: each type's grants and resources only when it is chosen.
+  scan_s3       = var.scan_data_stores && contains(var.data_store_types, "s3")
+  scan_dynamodb = var.scan_data_stores && contains(var.data_store_types, "dynamodb")
+  scan_rds      = var.scan_data_stores && contains(var.data_store_types, "rds")
+  # The data policies' statements for some types only, by Sid; the rest serve every type.
+  data_statement_on = {
+    ListBuckets              = local.scan_s3
+    BucketRegions            = local.scan_s3
+    S3Read                   = local.scan_s3
+    DenyOptedOutObjects      = local.scan_s3
+    ListTables               = local.scan_dynamodb
+    DynamoDBRead             = local.scan_dynamodb
+    DecryptDataStores        = local.scan_s3 || local.scan_dynamodb
+    ExportAutomatedSnapshots = local.scan_rds
+    PassExportRole           = local.scan_rds
+    ExportKeyGrant           = local.scan_rds
+    ExportKeyDescribe        = local.scan_rds
+    SourceKeyGrant           = local.scan_rds
+    SourceKeyDescribe        = local.scan_rds
+    ReadExports              = local.scan_rds
+    DecryptExports           = local.scan_rds
+    CleanUpExports           = local.scan_rds
+  }
+
   # Only when on, so a default install's task definitions stay as they are.
   data_stores_environment = [
     for pair in [
-      { name = "COLLECTOR_SCAN_DATA_STORES", value = "true" },
+      { name = "COLLECTOR_SCAN_DATA_STORES", value = "true", on = var.scan_data_stores },
       # The scanner finds the export role, bucket and key alias by this name.
-      { name = "COLLECTOR_DATA_EXPORT_NAME", value = local.data_export_name },
+      { name = "COLLECTOR_DATA_EXPORT_NAME", value = local.data_export_name, on = local.scan_rds },
       # The orchestrator launches data children as this role.
-      { name = "COLLECTOR_ECS_DATA_TASK_ROLE_ARN", value = one(aws_iam_role.data_task[*].arn) },
-    ] : pair if var.scan_data_stores
+      { name = "COLLECTOR_ECS_DATA_TASK_ROLE_ARN", value = one(aws_iam_role.data_task[*].arn), on = var.scan_data_stores },
+    ] : { name = pair.name, value = pair.value } if pair.on
   ]
 
   # Added to the orchestrator's policy.
@@ -135,13 +159,13 @@ locals {
     )
   ]
 
-  data_stores_network = var.scan_data_stores && var.create_scanner_vpc
-  check_s3_route      = var.scan_data_stores && local.byo_validate
+  data_stores_network = local.scan_dynamodb && var.create_scanner_vpc
+  check_s3_route      = local.scan_s3 && local.byo_validate
 }
 
 module "data_export" {
   source = "../data-export"
-  count  = var.scan_data_stores ? 1 : 0
+  count  = local.scan_rds ? 1 : 0
 
   name             = local.data_export_name
   region           = local.region
@@ -198,14 +222,14 @@ resource "aws_iam_role_policy" "data_task_spokes" {
 
 # The orchestrator only plans: which buckets and tables, in which Region.
 resource "aws_iam_role_policy" "data_plan" {
-  count = var.scan_data_stores ? 1 : 0
+  count = local.scan_s3 || local.scan_dynamodb ? 1 : 0
 
   name = "StreamScannerDataPlan"
   role = aws_iam_role.orchestrator[0].id
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = [for statement in [
       {
         Sid      = "ListBuckets"
         Effect   = "Allow"
@@ -225,7 +249,7 @@ resource "aws_iam_role_policy" "data_plan" {
         Resource  = "arn:${local.partition}:s3:::*"
         Condition = { StringEquals = { "s3:ResourceAccount" = local.account_id } }
       },
-    ]
+    ] : statement if local.data_statement_on[statement.Sid]]
   })
 }
 
@@ -238,20 +262,22 @@ resource "aws_iam_role_policy" "data_stores" {
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = [for statement in [
       {
         Sid    = "DataStoresList"
         Effect = "Allow"
-        Action = [
-          "s3:ListAllMyBuckets",
-          "dynamodb:ListTables",
-          "rds:DescribeDBInstances",
-          "rds:DescribeDBClusters",
-          "rds:DescribeDBSnapshots",
-          "rds:DescribeDBClusterSnapshots",
-          "rds:DescribeExportTasks",
-          "rds:ListTagsForResource",
-        ]
+        Action = concat(
+          local.scan_s3 ? ["s3:ListAllMyBuckets"] : [],
+          local.scan_dynamodb ? ["dynamodb:ListTables"] : [],
+          local.scan_rds ? [
+            "rds:DescribeDBInstances",
+            "rds:DescribeDBClusters",
+            "rds:DescribeDBSnapshots",
+            "rds:DescribeDBClusterSnapshots",
+            "rds:DescribeExportTasks",
+            "rds:ListTagsForResource",
+          ] : [],
+        )
         Resource = "*"
       },
       # This account's buckets in this Region only, whatever other accounts' bucket policies allow.
@@ -285,10 +311,10 @@ resource "aws_iam_role_policy" "data_stores" {
         Action   = "kms:Decrypt"
         Resource = "*"
         Condition = {
-          StringEquals = { "kms:ViaService" = [
-            "s3.${local.region}.${local.kms_endpoint_suffix}",
-            "dynamodb.${local.region}.${local.kms_endpoint_suffix}",
-          ] }
+          StringEquals = { "kms:ViaService" = concat(
+            local.scan_s3 ? ["s3.${local.region}.${local.kms_endpoint_suffix}"] : [],
+            local.scan_dynamodb ? ["dynamodb.${local.region}.${local.kms_endpoint_suffix}"] : [],
+          ) }
         }
       },
       # Automated snapshots only: their ids start with rds:.
@@ -305,7 +331,7 @@ resource "aws_iam_role_policy" "data_stores" {
         Sid       = "PassExportRole"
         Effect    = "Allow"
         Action    = "iam:PassRole"
-        Resource  = module.data_export[0].role_arn
+        Resource  = one(module.data_export[*].role_arn)
         Condition = { StringEquals = { "iam:PassedToService" = "rds.amazonaws.com" } }
       },
       # Only RDS may create the grant, never the scanner for itself.
@@ -313,14 +339,14 @@ resource "aws_iam_role_policy" "data_stores" {
         Sid       = "ExportKeyGrant"
         Effect    = "Allow"
         Action    = "kms:CreateGrant"
-        Resource  = module.data_export[0].key_arn
+        Resource  = one(module.data_export[*].key_arn)
         Condition = { Bool = { "kms:GrantIsForAWSResource" = "true" } }
       },
       {
         Sid      = "ExportKeyDescribe"
         Effect   = "Allow"
         Action   = "kms:DescribeKey"
-        Resource = module.data_export[0].key_arn
+        Resource = one(module.data_export[*].key_arn)
       },
       # A snapshot's own key: through RDS, for an AWS resource, this account's keys, the export's operations.
       {
@@ -346,11 +372,25 @@ resource "aws_iam_role_policy" "data_stores" {
         Resource  = "arn:${local.partition}:kms:${local.region}:${local.account_id}:key/*"
         Condition = { StringEquals = { "kms:ViaService" = "rds.${local.region}.${local.kms_endpoint_suffix}" } }
       },
+      # Exports through their own statements, so rds alone needs no S3 grant.
+      {
+        Sid      = "ReadExports"
+        Effect   = "Allow"
+        Action   = ["s3:ListBucket", "s3:GetObject"]
+        Resource = try([module.data_export[0].bucket_arn, "${module.data_export[0].bucket_arn}/*"], null)
+      },
+      {
+        Sid       = "DecryptExports"
+        Effect    = "Allow"
+        Action    = "kms:Decrypt"
+        Resource  = one(module.data_export[*].key_arn)
+        Condition = { StringEquals = { "kms:ViaService" = "s3.${local.region}.${local.kms_endpoint_suffix}" } }
+      },
       {
         Sid      = "CleanUpExports"
         Effect   = "Allow"
         Action   = "s3:DeleteObject"
-        Resource = "${module.data_export[0].bucket_arn}/*"
+        Resource = try("${module.data_export[0].bucket_arn}/*", null)
       },
       # The opt-out tag. A bucket's binds only with S3 ABAC on and a database's only once
       # copied to its snapshots, so the scanner also skips tagged stores itself.
@@ -362,13 +402,17 @@ resource "aws_iam_role_policy" "data_stores" {
         Condition = { StringEqualsIgnoreCase = { "s3:ExistingObjectTag/stream-data-scan" = "off" } }
       },
       {
-        Sid       = "DenyOptedOutStores"
-        Effect    = "Deny"
-        Action    = ["s3:GetObject", "s3:ListBucket", "dynamodb:Scan", "rds:StartExportTask"]
+        Sid    = "DenyOptedOutStores"
+        Effect = "Deny"
+        Action = concat(
+          local.scan_s3 ? ["s3:GetObject", "s3:ListBucket"] : [],
+          local.scan_dynamodb ? ["dynamodb:Scan"] : [],
+          local.scan_rds ? ["rds:StartExportTask"] : [],
+        )
         Resource  = "*"
         Condition = { StringEqualsIgnoreCase = { "aws:ResourceTag/stream-data-scan" = "off" } }
       },
-    ]
+    ] : statement if lookup(local.data_statement_on, statement.Sid, true)]
   })
 }
 

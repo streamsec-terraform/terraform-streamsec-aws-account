@@ -23,8 +23,20 @@ variable "scan_data_stores" {
   nullable    = false
 }
 
+variable "data_store_types" {
+  description = "With scan_data_stores: the store types the hub may read in this account, of s3, dynamodb and rds. Only their permissions are granted; export sets are created only with rds."
+  type        = set(string)
+  default     = ["s3", "dynamodb", "rds"]
+  nullable    = false
+
+  validation {
+    condition     = length(var.data_store_types) > 0 && alltrue([for t in var.data_store_types : contains(["s3", "dynamodb", "rds"], t)])
+    error_message = "data_store_types takes one or more of s3, dynamodb and rds."
+  }
+}
+
 variable "data_export_regions" {
-  description = "With scan_data_stores: the Regions where the hub may export this account's RDS snapshots, those where it scans this account. Each gets an export bucket, role and KMS key (about $1 a month for the key). Empty means the provider's Region."
+  description = "With scan_data_stores and rds in data_store_types: the Regions where the hub may export this account's RDS snapshots, those where it scans this account. Each gets an export bucket, role and KMS key (about $1 a month for the key). Empty means the provider's Region."
   type        = list(string)
   default     = []
   nullable    = false

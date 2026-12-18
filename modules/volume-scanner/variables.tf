@@ -62,6 +62,18 @@ variable "scan_data_stores" {
   nullable    = false
 }
 
+variable "data_store_types" {
+  description = "With scan_data_stores: the store types to read, of s3, dynamodb and rds. Only their permissions are granted; the export bucket, role and KMS key are created only with rds, and the DynamoDB endpoint only with dynamodb."
+  type        = set(string)
+  default     = ["s3", "dynamodb", "rds"]
+  nullable    = false
+
+  validation {
+    condition     = length(var.data_store_types) > 0 && alltrue([for t in var.data_store_types : contains(["s3", "dynamodb", "rds"], t)])
+    error_message = "data_store_types takes one or more of s3, dynamodb and rds."
+  }
+}
+
 variable "data_exclusions" {
   description = "With scan_data_stores: buckets, tables and databases never to read, by name, wildcard (* or ?), 12-digit account ID or ARN. Denied to the data task role in IAM, so the scanner reports them as unreadable; a wildcard bucket's objects are skipped by the scanner, not IAM. At most 40, each up to 128 characters."
   type        = list(string)

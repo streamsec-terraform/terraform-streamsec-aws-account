@@ -133,11 +133,16 @@ run "data_stores_on_export_in_the_providers_region" {
         "arn:aws:rds:*:444455556666:snapshot:rds:*",
         "arn:aws:rds:*:444455556666:cluster-snapshot:rds:*",
       ]]
-      PassExportRole      = ["Allow", "iam:PassRole", "arn:aws:iam::444455556666:role/streamsec-spoke-data-export-*"]
-      ExportKeyGrant      = ["Allow", "kms:CreateGrant", "arn:aws:kms:*:444455556666:key/*"]
-      ExportKeyDescribe   = ["Allow", "kms:DescribeKey", "arn:aws:kms:*:444455556666:key/*"]
-      SourceKeyGrant      = ["Allow", "kms:CreateGrant", "arn:aws:kms:*:444455556666:key/*"]
-      SourceKeyDescribe   = ["Allow", "kms:DescribeKey", "arn:aws:kms:*:444455556666:key/*"]
+      PassExportRole    = ["Allow", "iam:PassRole", "arn:aws:iam::444455556666:role/streamsec-spoke-data-export-*"]
+      ExportKeyGrant    = ["Allow", "kms:CreateGrant", "arn:aws:kms:*:444455556666:key/*"]
+      ExportKeyDescribe = ["Allow", "kms:DescribeKey", "arn:aws:kms:*:444455556666:key/*"]
+      SourceKeyGrant    = ["Allow", "kms:CreateGrant", "arn:aws:kms:*:444455556666:key/*"]
+      SourceKeyDescribe = ["Allow", "kms:DescribeKey", "arn:aws:kms:*:444455556666:key/*"]
+      ReadExports = ["Allow", ["s3:ListBucket", "s3:GetObject"], [
+        "arn:aws:s3:::streamsec-spoke-data-export-444455556666-*",
+        "arn:aws:s3:::streamsec-spoke-data-export-444455556666-*/*",
+      ]]
+      DecryptExports      = ["Allow", "kms:Decrypt", "arn:aws:kms:*:444455556666:key/*"]
       CleanUpExports      = ["Allow", "s3:DeleteObject", "arn:aws:s3:::streamsec-spoke-data-export-444455556666-*/*"]
       DenyOptedOutObjects = ["Deny", "s3:GetObject", "arn:aws:s3:::*/*"]
       DenyOptedOutStores  = ["Deny", ["s3:GetObject", "s3:ListBucket", "dynamodb:Scan", "rds:StartExportTask"], "*"]
@@ -149,7 +154,7 @@ run "data_stores_on_export_in_the_providers_region" {
     condition = jsonencode({
       for statement in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement :
       statement.Sid => statement.Condition
-      if !contains(["DataStoresList", "DynamoDBRead", "ExportAutomatedSnapshots", "CleanUpExports"], statement.Sid)
+      if !contains(["DataStoresList", "DynamoDBRead", "ExportAutomatedSnapshots", "ReadExports", "CleanUpExports"], statement.Sid)
       }) == jsonencode({
       S3Read            = { StringEquals = { "s3:ResourceAccount" = "444455556666" } }
       DecryptDataStores = { StringLike = { "kms:ViaService" = ["s3.*.amazonaws.com", "dynamodb.*.amazonaws.com"] } }
@@ -169,7 +174,11 @@ run "data_stores_on_export_in_the_providers_region" {
           ]
         }
       }
-      SourceKeyDescribe   = { StringLike = { "kms:ViaService" = "rds.*.amazonaws.com" } }
+      SourceKeyDescribe = { StringLike = { "kms:ViaService" = "rds.*.amazonaws.com" } }
+      DecryptExports = {
+        "ForAnyValue:StringEquals" = { "kms:ResourceAliases" = "alias/streamsec-spoke-data-export" }
+        StringLike                 = { "kms:ViaService" = "s3.*.amazonaws.com" }
+      }
       DenyOptedOutObjects = { StringEqualsIgnoreCase = { "s3:ExistingObjectTag/stream-data-scan" = "off" } }
       DenyOptedOutStores  = { StringEqualsIgnoreCase = { "aws:ResourceTag/stream-data-scan" = "off" } }
     })
@@ -203,4 +212,70 @@ run "a_bad_export_region_is_refused" {
   }
 
   expect_failures = [var.data_export_regions]
+}
+
+# data_store_types: only the chosen types' grants, and export sets only with rds.
+run "without_rds_no_export_sets_and_no_database_grants" {
+  command = plan
+
+  variables {
+    scan_data_stores    = true
+    data_store_types    = ["s3"]
+    data_export_regions = ["us-east-1"]
+  }
+
+  assert {
+    condition = jsonencode({
+      for statement in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement :
+      statement.Sid => [statement.Action, try(statement.Condition.StringLike["kms:ViaService"], null)]
+      }) == jsonencode({
+      DataStoresList = [["s3:ListAllMyBuckets"], null]
+      S3Read = [[
+        "s3:GetBucketLocation", "s3:GetBucketRequestPayment", "s3:GetBucketTagging",
+        "s3:GetInventoryConfiguration", "s3:ListBucket", "s3:GetObject",
+      ], null]
+      DecryptDataStores   = ["kms:Decrypt", ["s3.*.amazonaws.com"]]
+      DenyOptedOutObjects = ["s3:GetObject", null]
+      DenyOptedOutStores  = [["s3:GetObject", "s3:ListBucket"], null]
+    })
+    error_message = "With s3 alone, the spoke data policy may grant nothing for tables, databases or their exports."
+  }
+
+  assert {
+    condition     = length(module.data_export) == 0
+    error_message = "Without rds, no export set may be created in any Region."
+  }
+}
+
+run "rds_only_reads_no_buckets_or_tables" {
+  command = plan
+
+  variables {
+    scan_data_stores = true
+    data_store_types = ["rds"]
+  }
+
+  assert {
+    condition = alltrue([
+      keys(module.data_export) == ["eu-west-1"],
+      [for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Sid] == [
+        "DataStoresList", "ExportAutomatedSnapshots", "PassExportRole", "ExportKeyGrant", "ExportKeyDescribe",
+        "SourceKeyGrant", "SourceKeyDescribe", "ReadExports", "DecryptExports", "CleanUpExports", "DenyOptedOutStores",
+      ],
+      !strcontains(aws_iam_role_policy.data_stores[0].policy, "s3:ListAllMyBuckets"),
+      !strcontains(aws_iam_role_policy.data_stores[0].policy, "dynamodb:"),
+    ])
+    error_message = "With rds alone, the spoke keeps its export set and grants no bucket or table reads."
+  }
+}
+
+run "a_bad_store_type_is_refused" {
+  command = plan
+
+  variables {
+    scan_data_stores = true
+    data_store_types = ["S3"]
+  }
+
+  expect_failures = [var.data_store_types]
 }
