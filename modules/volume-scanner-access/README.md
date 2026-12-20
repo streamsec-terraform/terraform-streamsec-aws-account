@@ -39,7 +39,7 @@ module "scanner_access" {
 
 ## Data stores (off by default)
 
-`scan_data_stores = true` lets the hub's scanner sample this account's S3 buckets, DynamoDB tables and RDS databases, read only, as it does [in its own account](../volume-scanner/README.md#data-stores-off-by-default). The module adds the role `StreamScannerSpokeDataRole` with the inline policy `StreamScannerDataStores`; only the hub's data task role can assume it, so the hub's other scanner tasks can't read data. `data_store_types` limits it to the chosen types; keep them the same as the hub's, whose types decide what is scanned (a type left out here shows as unreadable). With `rds`, it also adds, in each of `data_export_regions` (by default the provider's region), the export bucket `streamsec-spoke-data-export-<account id>-<region>`, its KMS key and the role RDS exports as. RDS exports a snapshot only to a bucket in its own region, so list every region where the hub scans this account and you have databases.
+`scan_data_stores = true` lets the hub's scanner sample this account's S3 buckets, DynamoDB tables and RDS databases, read only, as it does [in its own account](../volume-scanner/README.md#data-stores-off-by-default). The module adds the role `StreamScannerSpokeDataRole` with the inline policy `StreamScannerDataStores`; only the hub's data task role can assume it, so the hub's other scanner tasks can't read data. `data_store_types` limits it to the chosen types; keep them the same as the hub's, whose types decide what is scanned (a type left out here shows as unreadable). With `rds`, it also adds, in each of `data_export_regions` (by default the provider's region), the export bucket `streamsec-spoke-data-export-<account id>-<region>`, its KMS key and the role RDS exports as. RDS exports a snapshot only to a bucket in its own region, so list every region where the hub scans this account and you have databases. The module reports the data role and its types to Stream Security with the access acknowledgement, which needs the `streamsec` provider 1.17.0 or later.
 
 <!-- BEGIN_TF_DOCS -->
 ## Requirements
@@ -48,14 +48,14 @@ module "scanner_access" {
 |------|---------|
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.3 |
 | <a name="requirement_aws"></a> [aws](#requirement\_aws) | >= 6.0 |
-| <a name="requirement_streamsec"></a> [streamsec](#requirement\_streamsec) | >= 1.14.1 |
+| <a name="requirement_streamsec"></a> [streamsec](#requirement\_streamsec) | >= 1.17.0 |
 
 ## Providers
 
 | Name | Version |
 |------|---------|
 | <a name="provider_aws"></a> [aws](#provider\_aws) | >= 6.0 |
-| <a name="provider_streamsec"></a> [streamsec](#provider\_streamsec) | >= 1.14.1 |
+| <a name="provider_streamsec"></a> [streamsec](#provider\_streamsec) | >= 1.17.0 |
 
 ## Modules
 
