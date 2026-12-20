@@ -65,15 +65,19 @@ resource "streamsec_aws_scanner_hub" "this" {
   depends_on = [module.hub_scanner]
 }
 
-# The role the hub's scanner assumes in the spoke. Stream gives the hub its
-# external id when it becomes a hub, so this waits for that.
+# Stream gives the hub its external id when it becomes a hub. This value waits for the
+# hub; a module depends_on would also defer the module's lookups and fail its plan.
+resource "terraform_data" "hub_account_id" {
+  input            = streamsec_aws_scanner_hub.this.account_id
+  triggers_replace = streamsec_aws_scanner_hub.this.account_ids
+}
+
+# The role the hub's scanner assumes in the spoke.
 module "spoke_access" {
   source         = "../../modules/volume-scanner-access"
-  hub_account_id = streamsec_aws_scanner_hub.this.account_id
+  hub_account_id = terraform_data.hub_account_id.output
 
   providers = {
     aws = aws.spoke
   }
-
-  depends_on = [streamsec_aws_scanner_hub.this]
 }
