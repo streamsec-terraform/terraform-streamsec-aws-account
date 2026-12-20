@@ -4,7 +4,7 @@ terraform {
   required_providers {
     streamsec = {
       source  = "streamsec-terraform/streamsec"
-      version = ">= 1.17.0" # streamsec_aws_scanner_hub_access + streamsec_aws_scanner_access_ack; 1.14.1 keeps the ack when the hub changes; 1.17.0 reports the data role
+      version = ">= 1.17.0" # streamsec_aws_scanner_access_ack's scan_data_stores and data_store_types
     }
     aws = {
       source  = "hashicorp/aws"
