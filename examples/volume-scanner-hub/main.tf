@@ -68,8 +68,7 @@ resource "streamsec_aws_scanner_hub" "this" {
 # Stream gives the hub its external id when it becomes a hub. This value waits for the
 # hub; a module depends_on would also defer the module's lookups and fail its plan.
 resource "terraform_data" "hub_account_id" {
-  input            = streamsec_aws_scanner_hub.this.account_id
-  triggers_replace = streamsec_aws_scanner_hub.this.account_ids
+  input = streamsec_aws_scanner_hub.this.account_id
 }
 
 # The role the hub's scanner assumes in the spoke.

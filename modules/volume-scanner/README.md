@@ -138,28 +138,31 @@ resource "streamsec_aws_scanner_hub" "this" {
   depends_on = [module.volume_scanner_us_east_1]
 }
 
+# The hub's id, known only once the hub is made, so the access blocks wait for it.
+resource "terraform_data" "hub_account_id" {
+  input = streamsec_aws_scanner_hub.this.account_id
+}
+
 module "scanner_access_111122223333" {
   source         = "streamsec-terraform/aws-account/streamsec//modules/volume-scanner-access"
-  hub_account_id = streamsec_aws_scanner_hub.this.account_id
+  hub_account_id = terraform_data.hub_account_id.output
   providers = {
     aws = aws.spoke_111122223333
   }
-  depends_on = [streamsec_aws_scanner_hub.this]
 }
 
 module "scanner_access_444455556666" {
   source         = "streamsec-terraform/aws-account/streamsec//modules/volume-scanner-access"
-  hub_account_id = streamsec_aws_scanner_hub.this.account_id
+  hub_account_id = terraform_data.hub_account_id.output
   providers = {
     aws = aws.spoke_444455556666
   }
-  depends_on = [streamsec_aws_scanner_hub.this]
 }
 ```
 
 `module.volume_scanner_us_east_1` is the hub's scanner, as in [Usage](#usage), and `data.streamsec_aws_account.hub` is its account, as in [`examples/volume-scanner-hub`](../../examples/volume-scanner-hub). Every spoke must already be integrated with Stream Security.
 
-**Changing the hub.** Each access block depends on the hub. So whenever the hub has changes, for example an account added to `account_ids`, Terraform reads the access modules' data sources at apply time. The plan then shows every spoke's role and policy as changing; they end up unchanged. With provider 1.14.1 or later, each spoke's `streamsec_aws_scanner_access_ack` plans no change. Older providers replace it, and Stream Security briefly records the spoke's access as removed, then as created again.
+**Changing the hub.** Each access block takes the hub's id from `terraform_data.hub_account_id`, which waits for the hub only when it is made. A later change to the hub, for example an account added to `account_ids`, plans no change to the spokes' roles, policies or `streamsec_aws_scanner_access_ack`. Don't give the access blocks a `depends_on` on the hub: while the hub has changes it defers their lookups to apply, which with RDS scanning fails the plan, and with providers older than 1.14.1 replaces each acknowledgement.
 
 **Accounts that join later.** Unlike the access StackSet, Terraform doesn't follow an OU. Add a provider and an access block for the new account and apply, for example from the pipeline that creates your accounts.
 
