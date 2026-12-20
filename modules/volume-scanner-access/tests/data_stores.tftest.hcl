@@ -296,3 +296,17 @@ run "a_bad_store_type_is_refused" {
 
   expect_failures = [var.data_store_types]
 }
+
+# With the hub still to be made, the export Regions must be known at plan.
+run "plans_with_a_hub_made_in_the_same_apply" {
+  command = plan
+
+  module {
+    source = "./tests/new_hub"
+  }
+
+  assert {
+    condition     = module.access.role_name == "StreamScannerSpokeRole"
+    error_message = "Plans while the hub is still to be made."
+  }
+}

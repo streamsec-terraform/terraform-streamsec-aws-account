@@ -13,7 +13,7 @@ Both accounts must already be integrated with Stream Security. Each spoke needs 
 
 | Name | Version |
 |------|---------|
-| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.3 |
+| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.4 |
 | <a name="requirement_aws"></a> [aws](#requirement\_aws) | >= 6.0 |
 | <a name="requirement_streamsec"></a> [streamsec](#requirement\_streamsec) | >= 1.17.0 |
 
@@ -24,6 +24,7 @@ Both accounts must already be integrated with Stream Security. Each spoke needs 
 | <a name="provider_aws.hub"></a> [aws.hub](#provider\_aws.hub) | >= 6.0 |
 | <a name="provider_aws.spoke"></a> [aws.spoke](#provider\_aws.spoke) | >= 6.0 |
 | <a name="provider_streamsec"></a> [streamsec](#provider\_streamsec) | >= 1.17.0 |
+| <a name="provider_terraform"></a> [terraform](#provider\_terraform) | n/a |
 
 ## Modules
 
@@ -37,6 +38,7 @@ Both accounts must already be integrated with Stream Security. Each spoke needs 
 | Name | Type |
 |------|------|
 | [streamsec_aws_scanner_hub.this](https://registry.terraform.io/providers/streamsec-terraform/streamsec/latest/docs/resources/aws_scanner_hub) | resource |
+| [terraform_data.hub_account_id](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
 | [aws_caller_identity.hub](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/caller_identity) | data source |
 | [aws_caller_identity.spoke](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/caller_identity) | data source |
 | [streamsec_aws_account.hub](https://registry.terraform.io/providers/streamsec-terraform/streamsec/latest/docs/data-sources/aws_account) | data source |
