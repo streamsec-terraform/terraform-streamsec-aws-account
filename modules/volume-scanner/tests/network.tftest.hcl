@@ -180,6 +180,109 @@ run "default_provisions_the_scanner_vpc" {
     condition     = aws_cloudwatch_event_target.daily.ecs_target[0].network_configuration[0].assign_public_ip == false
     error_message = "The scheduled task must launch with no public IP."
   }
+
+  assert {
+    condition = alltrue([
+      aws_lambda_function.initial_scan[0].environment[0].variables["ASSIGN_PUBLIC_IP"] == "DISABLED",
+      length([for e in [for e in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].environment : "${e.name}=${e.value}"] : e if startswith(e, "COLLECTOR_ECS_ASSIGN_PUBLIC_IP=") || startswith(e, "AWS_ENDPOINT_URL_EBS=")]) == 0,
+      length([for e in [for e in jsondecode(aws_ecs_task_definition.worker.container_definitions)[0].environment : "${e.name}=${e.value}"] : e if startswith(e, "COLLECTOR_ECS_ASSIGN_PUBLIC_IP=") || startswith(e, "AWS_ENDPOINT_URL_EBS=")]) == 0,
+    ])
+    error_message = "By default no launch gets a public IP and the scanner uses the EBS endpoint's private DNS."
+  }
+}
+
+# Opt-in: tasks in the public subnet with a public IP, and no NAT, private subnet or endpoints.
+run "public_ip_layout_has_no_nat_private_subnet_or_endpoints" {
+  command = plan
+
+  variables {
+    scanner_public_ip = true
+  }
+
+  assert {
+    condition = alltrue([
+      length(aws_nat_gateway.this) == 0,
+      length(aws_eip.nat) == 0,
+      length(aws_subnet.private) == 0,
+      length(aws_route_table.private) == 0,
+      length(aws_route.private_nat) == 0,
+      length(aws_vpc_endpoint.ebs) == 0,
+      length(aws_vpc_endpoint.s3) == 0,
+      length(aws_security_group.endpoints) == 0,
+      length(aws_subnet.public) == 1,
+      length(aws_route.public_internet) == 1,
+    ])
+    error_message = "The public-IP layout keeps the VPC, public subnet and Internet Gateway, and nothing else."
+  }
+
+  assert {
+    condition = alltrue([
+      aws_cloudwatch_event_target.daily.ecs_target[0].network_configuration[0].assign_public_ip == true,
+      aws_lambda_function.initial_scan[0].environment[0].variables["ASSIGN_PUBLIC_IP"] == "ENABLED",
+      contains([for e in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].environment : "${e.name}=${e.value}"], "COLLECTOR_ECS_ASSIGN_PUBLIC_IP=true"),
+      contains([for e in jsondecode(aws_ecs_task_definition.worker.container_definitions)[0].environment : "${e.name}=${e.value}"], "COLLECTOR_ECS_ASSIGN_PUBLIC_IP=true"),
+    ])
+    error_message = "Every launch in the public-IP layout must ask for a public IP: the schedule, the initial scan and the orchestrator's children."
+  }
+
+  assert {
+    condition     = output.nat_gateway_public_ip == null
+    error_message = "The public-IP layout has no NAT egress IP."
+  }
+}
+
+run "public_ip_layout_launches_in_the_public_subnet" {
+  command = apply
+
+  variables {
+    scanner_public_ip = true
+  }
+
+  assert {
+    condition = alltrue([
+      length(output.scanner_subnet_ids) == 1 && output.scanner_subnet_ids[0] == aws_subnet.public[0].id,
+      aws_lambda_function.initial_scan[0].environment[0].variables["SUBNET_IDS"] == aws_subnet.public[0].id,
+      aws_route_table_association.public[0].subnet_id == aws_subnet.public[0].id,
+    ])
+    error_message = "The public-IP layout's tasks must launch in the public subnet, which routes to the Internet Gateway."
+  }
+}
+
+# A /27 halves into a /28 public subnet: 16 addresses less 5 reserved, so 20 children do not fit.
+run "public_ip_layout_capacity_is_checked" {
+  command = plan
+
+  variables {
+    scanner_public_ip     = true
+    scanner_vpc_cidr      = "10.255.0.0/27"
+    max_concurrent_shards = 20
+  }
+
+  expect_failures = [aws_subnet.public]
+}
+
+run "public_ip_with_supplied_subnets_is_rejected" {
+  command = plan
+
+  variables {
+    scanner_public_ip  = true
+    create_scanner_vpc = false
+    vpc_id             = "vpc-scanner"
+    subnet_ids         = ["subnet-private-a"]
+  }
+
+  expect_failures = [aws_security_group.this]
+}
+
+run "public_ip_with_an_ebs_endpoint_is_rejected" {
+  command = plan
+
+  variables {
+    scanner_public_ip       = true
+    create_ebs_vpc_endpoint = true
+  }
+
+  expect_failures = [aws_security_group.this]
 }
 
 # A /27 halves into a /28 private subnet: 16 addresses, 5 reserved by AWS and 1
@@ -301,6 +404,7 @@ run "vpc_endpoints_are_created_by_default" {
   assert {
     condition = alltrue([
       length(aws_vpc_endpoint.ebs) == 1,
+      length(aws_vpc_endpoint.ebs_byo) == 0,
       length(aws_vpc_endpoint.s3) == 1,
       length(aws_security_group.endpoints) == 1,
     ])
@@ -318,9 +422,117 @@ run "vpc_endpoints_are_created_by_default" {
   }
 }
 
-# An explicit true in bring-your-own-subnet mode is a misunderstanding worth a
-# diagnostic; leaving it unset there must stay silent.
-run "endpoints_requested_in_byo_mode_are_rejected" {
+# With supplied subnets the endpoint is opt-in and has no private DNS, so the VPC's
+# other EBS clients keep the public endpoint; the scanner is pointed at this one.
+run "byo_ebs_endpoint_is_the_scanners_alone" {
+  # Applied, so the mocked endpoint has its DNS name.
+  command = apply
+
+  variables {
+    create_scanner_vpc      = false
+    vpc_id                  = "vpc-scanner"
+    subnet_ids              = ["subnet-private-a", "subnet-private-b", "subnet-private-c"]
+    create_ebs_vpc_endpoint = true
+  }
+
+  override_data {
+    target = data.aws_subnet.byo["0"]
+    values = { id = "subnet-private-a", vpc_id = "vpc-scanner", cidr_block = "10.0.0.0/24", availability_zone = "us-east-1a" }
+  }
+  override_data {
+    target = data.aws_subnet.byo["1"]
+    values = { id = "subnet-private-b", vpc_id = "vpc-scanner", cidr_block = "10.0.1.0/24", availability_zone = "us-east-1a" }
+  }
+  override_data {
+    target = data.aws_subnet.byo["2"]
+    values = { id = "subnet-private-c", vpc_id = "vpc-scanner", cidr_block = "10.0.2.0/24", availability_zone = "us-east-1b" }
+  }
+  override_resource {
+    target = aws_vpc_endpoint.ebs_byo[0]
+    values = {
+      dns_entry = [{ dns_name = "vpce-0abc.ebs.us-east-1.vpce.amazonaws.com", hosted_zone_id = "Z1" }]
+    }
+  }
+
+  assert {
+    condition = alltrue([
+      length(aws_vpc_endpoint.ebs) == 0 && length(aws_vpc_endpoint.ebs_byo) == 1,
+      length(aws_vpc_endpoint.s3) == 0,
+      aws_vpc_endpoint.ebs_byo[0].vpc_id == "vpc-scanner",
+      aws_vpc_endpoint.ebs_byo[0].private_dns_enabled == false,
+      aws_security_group.endpoints[0].vpc_id == "vpc-scanner",
+    ])
+    error_message = "The supplied VPC gets one EBS interface endpoint, without private DNS."
+  }
+
+  assert {
+    condition     = aws_vpc_endpoint.ebs_byo[0].subnet_ids == toset(["subnet-private-a", "subnet-private-c"])
+    error_message = "The endpoint takes one supplied subnet per zone."
+  }
+
+  assert {
+    condition = alltrue([
+      contains([for e in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].environment : "${e.name}=${e.value}"], "AWS_ENDPOINT_URL_EBS=https://vpce-0abc.ebs.us-east-1.vpce.amazonaws.com"),
+      contains([for e in jsondecode(aws_ecs_task_definition.worker.container_definitions)[0].environment : "${e.name}=${e.value}"], "AWS_ENDPOINT_URL_EBS=https://vpce-0abc.ebs.us-east-1.vpce.amazonaws.com"),
+    ])
+    error_message = "Both task definitions must point the scanner's EBS client at the endpoint."
+  }
+}
+
+# A small subnet with the lower ID must not take the endpoint's address from the fan-out.
+run "byo_ebs_endpoint_takes_the_zones_largest_subnet" {
+  command = plan
+
+  variables {
+    create_scanner_vpc      = false
+    vpc_id                  = "vpc-scanner"
+    subnet_ids              = ["subnet-private-a", "subnet-private-b"]
+    create_ebs_vpc_endpoint = true
+    max_concurrent_shards   = 9
+  }
+
+  override_data {
+    target = data.aws_subnet.byo["0"]
+    values = { id = "subnet-private-a", vpc_id = "vpc-scanner", cidr_block = "10.0.0.0/28", availability_zone = "us-east-1a" }
+  }
+  override_data {
+    target = data.aws_subnet.byo["1"]
+    values = { id = "subnet-private-b", vpc_id = "vpc-scanner", cidr_block = "10.0.1.0/24", availability_zone = "us-east-1a" }
+  }
+
+  assert {
+    condition     = aws_vpc_endpoint.ebs_byo[0].subnet_ids == toset(["subnet-private-b"])
+    error_message = "The endpoint must take the zone's largest subnet."
+  }
+}
+
+# Without the subnet lookups the endpoint takes the first supplied subnet.
+run "byo_ebs_endpoint_without_validation_takes_the_first_subnet" {
+  # Applied, so the mocked endpoint has its DNS name.
+  command = apply
+
+  variables {
+    create_scanner_vpc      = false
+    vpc_id                  = "vpc-scanner"
+    subnet_ids              = ["subnet-private-a", "subnet-private-b"]
+    create_ebs_vpc_endpoint = true
+    validate_subnet_egress  = false
+  }
+
+  override_resource {
+    target = aws_vpc_endpoint.ebs_byo[0]
+    values = {
+      dns_entry = [{ dns_name = "vpce-0abc.ebs.us-east-1.vpce.amazonaws.com", hosted_zone_id = "Z1" }]
+    }
+  }
+
+  assert {
+    condition     = aws_vpc_endpoint.ebs_byo[0].subnet_ids == toset(["subnet-private-a"])
+    error_message = "Without validation the endpoint must take the first supplied subnet."
+  }
+}
+
+run "byo_ebs_endpoint_needs_a_subnet_in_a_zone_that_offers_it" {
   command = plan
 
   variables {
@@ -328,6 +540,20 @@ run "endpoints_requested_in_byo_mode_are_rejected" {
     vpc_id                  = "vpc-scanner"
     subnet_ids              = ["subnet-private-a"]
     create_ebs_vpc_endpoint = true
+  }
+
+  override_data {
+    target = data.aws_vpc_endpoint_service.ebs[0]
+    values = {
+      service_name       = "com.amazonaws.us-east-1.resolved"
+      availability_zones = ["us-east-1-nowhere"]
+    }
+  }
+  override_resource {
+    target = aws_vpc_endpoint.ebs_byo[0]
+    values = {
+      dns_entry = [{ dns_name = "vpce-0abc.ebs.us-east-1.vpce.amazonaws.com", hosted_zone_id = "Z1" }]
+    }
   }
 
   expect_failures = [aws_security_group.this]
@@ -349,6 +575,28 @@ run "scanner_az_comes_from_the_endpoint_service_zones" {
   assert {
     condition     = aws_subnet.private[0].availability_zone == "us-east-1b"
     error_message = "The subnet must land in an AZ the EBS endpoint service serves."
+  }
+}
+
+# Switching layouts must not move the public subnet to another zone.
+run "public_ip_layout_keeps_the_nat_layouts_zone" {
+  command = plan
+
+  variables {
+    scanner_public_ip = true
+  }
+
+  override_data {
+    target = data.aws_vpc_endpoint_service.ebs[0]
+    values = {
+      service_name       = "com.amazonaws.us-east-1.resolved"
+      availability_zones = ["us-east-1b"]
+    }
+  }
+
+  assert {
+    condition     = aws_subnet.public[0].availability_zone == "us-east-1b"
+    error_message = "The public-IP layout must pick the zone the NAT layout picks."
   }
 }
 
