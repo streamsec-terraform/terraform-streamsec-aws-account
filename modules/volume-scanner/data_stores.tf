@@ -169,7 +169,7 @@ locals {
     )
   ]
 
-  data_stores_network = local.scan_dynamodb && var.create_scanner_vpc
+  data_stores_network = local.scan_dynamodb && local.create_nat
   # Database exports are read from S3 too.
   check_s3_route = (local.scan_s3 || local.scan_rds) && local.byo_validate
 }
@@ -443,7 +443,7 @@ resource "aws_iam_role_policy_attachment" "data_exclusions" {
   policy_arn = aws_iam_policy.data_exclusions[count.index].arn
 }
 
-# Table scans stay off the NAT gateway. Only in the VPC this module creates.
+# Table scans stay off the NAT gateway. Only in the VPC this module creates, with a NAT.
 data "aws_vpc_endpoint_service" "dynamodb" {
   count = local.data_stores_network ? 1 : 0
 
