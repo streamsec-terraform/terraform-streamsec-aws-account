@@ -56,7 +56,7 @@ variable "scan_kubernetes_volumes" {
 }
 
 variable "scan_data_stores" {
-  description = "Sample S3 buckets, DynamoDB tables and RDS databases for sensitive data, read only. Databases are read from exports of their automated snapshots, never restored. Adds a data task role with a data policy, an orchestrator role, and, as data_store_types chooses, an export bucket, role and KMS key (rds) and a DynamoDB gateway endpoint in the module's VPC (dynamodb). Stores tagged stream-data-scan = off are skipped."
+  description = "Sample S3 buckets, DynamoDB tables and RDS databases for sensitive data, read only. Databases are read from exports of their automated snapshots, never restored. Adds a data task role with a data policy, an orchestrator role, and, as data_store_types chooses, an export bucket, role and KMS key (rds) and a DynamoDB gateway endpoint in the module's VPC with a NAT (dynamodb). Stores tagged stream-data-scan = off are skipped."
   type        = bool
   default     = false
   nullable    = false
