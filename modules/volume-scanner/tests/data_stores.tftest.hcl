@@ -420,6 +420,20 @@ run "data_exclusions_refuse_what_iam_cant_hold" {
   expect_failures = [var.data_exclusions]
 }
 
+run "public_ip_layout_adds_no_dynamodb_endpoint" {
+  command = plan
+
+  variables {
+    scan_data_stores  = true
+    scanner_public_ip = true
+  }
+
+  assert {
+    condition     = length(aws_vpc_endpoint.dynamodb) == 0 && length(aws_iam_role.data_task) == 1
+    error_message = "The public-IP layout has no NAT to bypass, so table scans get no endpoint."
+  }
+}
+
 run "own_subnets_with_an_s3_gateway_route" {
   command = plan
 
