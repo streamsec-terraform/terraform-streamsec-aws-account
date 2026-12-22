@@ -35,7 +35,7 @@ variable "lambda_source_code_bucket_prefix" {
 variable "lambda_cloudwatch_s3_source_code_key" {
   description = "The S3 key for the lambda source code"
   type        = string
-  default     = "24f044409af0b37d9c980d89e7109196"
+  default     = "628e4b1fa3fb5c2cdc11cd005a5cb7b4"
 }
 
 variable "lambda_layer_name" {
