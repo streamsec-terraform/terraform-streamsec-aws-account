@@ -94,28 +94,79 @@ mainSteps:
       Script: |
         import boto3
         import time
-        
+        from botocore.exceptions import ClientError
+
+        def get_enis(ec2, instance_id):
+            instance = ec2.describe_instances(InstanceIds=[instance_id])['Reservations'][0]['Instances'][0]
+            state = instance['State']['Name']
+            if state in ('shutting-down', 'terminated'):
+                raise Exception(f"Instance {instance_id} is {state}, nothing to isolate")
+            if not instance['NetworkInterfaces']:
+                raise Exception(f"Instance {instance_id} has no network interfaces")
+            return instance['NetworkInterfaces']
+
+        def get_pending_eni_ids(enis, security_group_id):
+            return [
+                eni['NetworkInterfaceId'] for eni in enis
+                if {sg['GroupId'] for sg in eni['Groups']} != {security_group_id}
+            ]
+
         def main(events, context):
             region = events.get("Region", "")
             instance_id = events.get("InstanceId", "")
             security_group_id = events.get("SecurityGroupId", "")
             ec2 = boto3.client('ec2', region_name=region)
-            
-            print(f"Attaching security group {security_group_id} to instance {instance_id} in region {region}")
-           
-            ec2.modify_instance_attribute(
-                InstanceId=instance_id,
-                Groups=[security_group_id]
-            )
-            time.sleep(5)
-            
-            response = ec2.describe_instances(InstanceIds=[instance_id])
-            attached_groups = response['Reservations'][0]['Instances'][0]['SecurityGroups']
-            attached_group_ids = [sg['GroupId'] for sg in attached_groups]
 
-            if security_group_id in attached_group_ids:
-                print(f"Security Group {security_group_id} successfully attached to {instance_id}")
-            else:
-                raise Exception(f"Security Group {security_group_id} is NOT attached to {instance_id}")
+            print(f"Attaching security group {security_group_id} to instance {instance_id} in region {region}")
+
+            # Multi-ENI instances (EKS nodes) reject modify_instance_attribute, so set the group per ENI.
+            # Re-read the ENIs after each round: the VPC CNI can attach a new one while we isolate.
+            errors = {}
+            enis = get_enis(ec2, instance_id)
+            pending_eni_ids = get_pending_eni_ids(enis, security_group_id)
+            for _ in range(3):
+                if not pending_eni_ids:
+                    break
+                for eni_id in pending_eni_ids:
+                    print(f"Attaching security group {security_group_id} to ENI {eni_id}")
+                    try:
+                        ec2.modify_network_interface_attribute(
+                            NetworkInterfaceId=eni_id,
+                            Groups=[security_group_id]
+                        )
+                    except ClientError as e:
+                        if e.response['Error']['Code'] == 'UnauthorizedOperation' and len(enis) == 1:
+                            # Role from an older stack template: it has only ec2:ModifyInstanceAttribute.
+                            print("ModifyNetworkInterfaceAttribute not allowed, falling back to modify_instance_attribute (single ENI)")
+                            try:
+                                ec2.modify_instance_attribute(InstanceId=instance_id, Groups=[security_group_id])
+                            except ClientError as fallback_error:
+                                errors[eni_id] = str(fallback_error)
+                        else:
+                            # Keep isolating the other ENIs; this one is reported below.
+                            errors[eni_id] = str(e)
+                time.sleep(5)
+                enis = get_enis(ec2, instance_id)
+                pending_eni_ids = get_pending_eni_ids(enis, security_group_id)
+
+            if pending_eni_ids:
+                pending_errors = {eni_id: errors[eni_id] for eni_id in pending_eni_ids if eni_id in errors}
+                # The hint goes first: SSM cuts a step's FailureMessage at about 1024 characters.
+                hint = ""
+                if any('UnauthorizedOperation' in error for error in pending_errors.values()):
+                    hint = ("The role is missing ec2:ModifyNetworkInterfaceAttribute: update the Stream Security "
+                            "remediation stack to the latest template. ")
+                raise Exception(
+                    f"{hint}Security Group {security_group_id} is NOT attached to ENIs {pending_eni_ids} of {instance_id}. "
+                    f"Errors: {pending_errors}"
+                )
+            # Security Groups for Pods: pod branch ENIs hang off the trunk ENI, are not attached to the
+            # instance, and keep their own groups.
+            if any(eni.get('InterfaceType') == 'trunk' for eni in enis):
+                raise Exception(
+                    f"Every ENI attached to {instance_id} is isolated, but it is an EKS node with Security Groups "
+                    f"for Pods: pods on branch ENIs keep their own security groups and are NOT isolated"
+                )
+            print(f"Security Group {security_group_id} successfully attached to every ENI of {instance_id}")
               
 
