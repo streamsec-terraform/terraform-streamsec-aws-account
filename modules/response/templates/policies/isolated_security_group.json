@@ -7,7 +7,7 @@
                 "ec2:RevokeSecurityGroupIngress",
                 "ec2:CreateSecurityGroup",
                 "ec2:RevokeSecurityGroupEgress",
-                "ec2:ModifyInstanceAttribute",
+                "ec2:ModifyNetworkInterfaceAttribute",
                 "ec2:DescribeSecurityGroups",
                 "ec2:DescribeInstances"
             ],
