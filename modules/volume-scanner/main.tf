@@ -353,7 +353,7 @@ locals {
       ] : [], local.byo_ebs_endpoint ? [
       # The regional name comes first, ahead of the zonal ones.
       { name = "AWS_ENDPOINT_URL_EBS", value = "https://${aws_vpc_endpoint.ebs_byo[0].dns_entry[0].dns_name}" },
-    ] : [])
+    ] : [], local.data_stores_environment)
   }
 
   scanner_container = {
@@ -454,7 +454,8 @@ resource "aws_ecs_task_definition" "this" {
   network_mode             = "awsvpc"
   requires_compatibilities = ["FARGATE"]
   execution_role_arn       = aws_iam_role.execution.arn
-  task_role_arn            = aws_iam_role.task.arn
+  # With scan_data_stores, its own role, so workers can't start a data child.
+  task_role_arn = coalesce(one(aws_iam_role.orchestrator[*].arn), aws_iam_role.task.arn)
 
   container_definitions = jsonencode([merge(local.scanner_container, {
     environment = local.scanner_environment["orchestrator"]
@@ -516,6 +517,8 @@ resource "aws_cloudwatch_event_target" "daily" {
     aws_route.public_internet,
     aws_route_table_association.public,
     aws_vpc_security_group_egress_rule.all,
+    aws_vpc_security_group_egress_rule.data_https,
+    aws_vpc_security_group_egress_rule.data_dns,
     # Private DNS points the EBS API at the endpoint ENI; scanning before its ingress rule fails.
     aws_vpc_endpoint.ebs,
     aws_vpc_endpoint.ebs_byo,
@@ -526,6 +529,14 @@ resource "aws_cloudwatch_event_target" "daily" {
     aws_iam_role_policy.orchestrator,
     aws_iam_role_policy.execution_secrets,
     aws_iam_role_policy_attachment.execution,
+    # With scan_data_stores: the data policy, the export set and the DynamoDB endpoint.
+    aws_iam_role_policy.data_stores,
+    aws_iam_role_policy.data_plan,
+    aws_iam_role_policy.data_task_spokes,
+    aws_iam_role_policy.orchestrator_scan,
+    aws_iam_role_policy_attachment.data_exclusions,
+    module.data_export,
+    aws_vpc_endpoint.dynamodb,
   ]
 }
 
@@ -591,6 +602,8 @@ resource "aws_lambda_invocation" "initial_scan" {
     aws_route.public_internet,
     aws_route_table_association.public,
     aws_vpc_security_group_egress_rule.all,
+    aws_vpc_security_group_egress_rule.data_https,
+    aws_vpc_security_group_egress_rule.data_dns,
     aws_vpc_endpoint.ebs,
     aws_vpc_endpoint.ebs_byo,
     aws_vpc_endpoint.s3,
@@ -617,6 +630,9 @@ resource "streamsec_aws_volume_scanner_ack" "this" {
   account_id     = data.streamsec_aws_account.this.id
   region         = local.region
   module_version = local.module_version
+  # Null when off, so an install without data stores sends what it did before.
+  scan_data_stores = var.scan_data_stores ? true : null
+  data_store_types = var.scan_data_stores ? var.data_store_types : null
 
   depends_on = [
     aws_cloudwatch_event_target.daily,

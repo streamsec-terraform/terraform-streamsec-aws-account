@@ -77,6 +77,22 @@ They mix freely, with three rules:
 
 [`examples/volume-scanner-hub`](../../examples/volume-scanner-hub) does all three in Terraform for a hub and one spoke.
 
+## Data stores (off by default)
+
+`scan_data_stores = true` lets the scanner sample this account's S3 buckets, DynamoDB tables and RDS databases in the region for sensitive data. It only reads:
+
+- **Its own role.** The scanner reads data only in tasks that run as a data task role. The scanner's orchestrator, which plans scans and starts the other tasks, runs as a role of its own that only lists the chosen buckets (and their regions) and tables; volume tasks keep the task role, which can't start tasks. In other accounts, data is read through their `StreamScannerSpokeDataRole`, which only the data task role can assume.
+- **S3 and DynamoDB** are read in place: list and get objects, describe and scan tables, and decrypt with your KMS keys only through those two services.
+- **RDS** is never restored or connected to. The scanner exports an automated snapshot to an export bucket, `[<resource_prefix>-]streamsec-data-export-<account id>-<region>`, and reads the export. The bucket blocks public access, is encrypted with its own KMS key (about $1 a month) and expires exports after 2 days (S3 removes expired objects asynchronously). The module creates it, the key and the role RDS exports as.
+- **Store types.** `data_store_types`, by default `s3`, `dynamodb` and `rds`, limits what is read: only the chosen types' permissions are granted, the export bucket, key and role are created only with `rds`, and the DynamoDB endpoint only with `dynamodb`.
+- **Opting out.** Tag a bucket, object, table or database `stream-data-scan` = `off` and the scanner skips it. The role's policy also denies reading it, with two limits of IAM: a bucket's tag counts only with S3 attribute-based access control on, and a database's only on snapshots taken after it was tagged with CopyTagsToSnapshot on.
+- **Exclusions.** `data_exclusions` lists stores never to read: names or wildcards (`*logs*`) match buckets, tables and databases; an ARN matches that store; a 12-digit account ID matches everything in that account, including a spoke's data role. They are denied to the data task role in managed policies, so in the scanner's own account the scanner reports them as unreadable. In an account it reaches through a spoke data role, only a 12-digit account ID applies: it denies that whole account. Names, wildcards and ARNs don't apply to spoke accounts. A wildcard denies listing a bucket rather than its objects, since an object ARN wildcard would also match keys in other buckets.
+- **Network.** Data tasks get a security group of their own that allows only HTTPS out, plus DNS in your own VPC, which may use its own DNS servers. In the module's VPC, a DynamoDB gateway endpoint keeps table scans off the NAT gateway, as the S3 endpoint does for S3; `scanner_public_ip` has no NAT, so it gets neither. In your own subnets the module adds no endpoint, and with `validate_subnet_egress` on the `data_stores_s3_route` output says whether they reach S3 through a gateway endpoint, which bills no data; another path, such as a NAT gateway, may be billed per GB.
+- **One export set per `resource_prefix`, account and region.** The scanner finds it by name, so a second install with `rds` in the same region needs another `resource_prefix`; the console's stack uses the names without one.
+- **Other accounts.** For a hub's spokes, set `scan_data_stores` and the same `data_store_types` in [`modules/volume-scanner-access`](../volume-scanner-access).
+
+The scanner's acknowledgement tells Stream Security the data permissions are in place. It needs the `streamsec` provider 1.17.0 or later, which the module now requires with or without data stores: run `terraform init -upgrade`.
+
 ## Many regions and accounts
 
 From an organization's management account, or a delegated StackSets administrator, the console offers two StackSets:
@@ -122,28 +138,31 @@ resource "streamsec_aws_scanner_hub" "this" {
   depends_on = [module.volume_scanner_us_east_1]
 }
 
+# The hub's id, known only once the hub is made, so the access blocks wait for it.
+resource "terraform_data" "hub_account_id" {
+  input = streamsec_aws_scanner_hub.this.account_id
+}
+
 module "scanner_access_111122223333" {
   source         = "streamsec-terraform/aws-account/streamsec//modules/volume-scanner-access"
-  hub_account_id = streamsec_aws_scanner_hub.this.account_id
+  hub_account_id = terraform_data.hub_account_id.output
   providers = {
     aws = aws.spoke_111122223333
   }
-  depends_on = [streamsec_aws_scanner_hub.this]
 }
 
 module "scanner_access_444455556666" {
   source         = "streamsec-terraform/aws-account/streamsec//modules/volume-scanner-access"
-  hub_account_id = streamsec_aws_scanner_hub.this.account_id
+  hub_account_id = terraform_data.hub_account_id.output
   providers = {
     aws = aws.spoke_444455556666
   }
-  depends_on = [streamsec_aws_scanner_hub.this]
 }
 ```
 
 `module.volume_scanner_us_east_1` is the hub's scanner, as in [Usage](#usage), and `data.streamsec_aws_account.hub` is its account, as in [`examples/volume-scanner-hub`](../../examples/volume-scanner-hub). Every spoke must already be integrated with Stream Security.
 
-**Changing the hub.** Each access block depends on the hub. So whenever the hub has changes, for example an account added to `account_ids`, Terraform reads the access modules' data sources at apply time. The plan then shows every spoke's role and policy as changing; they end up unchanged. With provider 1.14.1 or later, each spoke's `streamsec_aws_scanner_access_ack` plans no change. Older providers replace it, and Stream Security briefly records the spoke's access as removed, then as created again.
+**Changing the hub.** Each access block takes the hub's id from `terraform_data.hub_account_id`, which waits for the hub only when it is made. A later change to the hub, for example an account added to `account_ids`, plans no change to the spokes' roles, policies or `streamsec_aws_scanner_access_ack`. Don't give the access blocks a `depends_on` on the hub: while the hub has changes it defers their lookups to apply, which with RDS scanning fails the plan, and with providers older than 1.14.1 replaces each acknowledgement.
 
 **Accounts that join later.** Unlike the access StackSet, Terraform doesn't follow an OU. Add a provider and an access block for the new account and apply, for example from the pipeline that creates your accounts.
 
@@ -192,7 +211,7 @@ Two things the apply needs that it did not before:
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.3 |
 | <a name="requirement_archive"></a> [archive](#requirement\_archive) | >= 2.0 |
 | <a name="requirement_aws"></a> [aws](#requirement\_aws) | ~> 6.0 |
-| <a name="requirement_streamsec"></a> [streamsec](#requirement\_streamsec) | >= 1.14.0 |
+| <a name="requirement_streamsec"></a> [streamsec](#requirement\_streamsec) | >= 1.17.0 |
 | <a name="requirement_time"></a> [time](#requirement\_time) | >= 0.11 |
 
 ## Providers
@@ -201,12 +220,14 @@ Two things the apply needs that it did not before:
 |------|---------|
 | <a name="provider_archive"></a> [archive](#provider\_archive) | >= 2.0 |
 | <a name="provider_aws"></a> [aws](#provider\_aws) | ~> 6.0 |
-| <a name="provider_streamsec"></a> [streamsec](#provider\_streamsec) | >= 1.14.0 |
+| <a name="provider_streamsec"></a> [streamsec](#provider\_streamsec) | >= 1.17.0 |
 | <a name="provider_time"></a> [time](#provider\_time) | >= 0.11 |
 
 ## Modules
 
-No modules.
+| Name | Source | Version |
+|------|--------|---------|
+| <a name="module_data_export"></a> [data\_export](#module\_data\_export) | ../data-export | n/a |
 
 ## Resources
 
@@ -221,15 +242,23 @@ No modules.
 | [aws_ecs_task_definition.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/ecs_task_definition) | resource |
 | [aws_ecs_task_definition.worker](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/ecs_task_definition) | resource |
 | [aws_eip.nat](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/eip) | resource |
+| [aws_iam_policy.data_exclusions](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_policy) | resource |
+| [aws_iam_role.data_task](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
 | [aws_iam_role.events](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
 | [aws_iam_role.execution](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
 | [aws_iam_role.initial_scan](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
+| [aws_iam_role.orchestrator](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
 | [aws_iam_role.task](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
+| [aws_iam_role_policy.data_plan](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy) | resource |
+| [aws_iam_role_policy.data_stores](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy) | resource |
+| [aws_iam_role_policy.data_task_spokes](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy) | resource |
 | [aws_iam_role_policy.events](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy) | resource |
 | [aws_iam_role_policy.execution_secrets](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy) | resource |
 | [aws_iam_role_policy.initial_scan](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy) | resource |
 | [aws_iam_role_policy.orchestrator](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy) | resource |
+| [aws_iam_role_policy.orchestrator_scan](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy) | resource |
 | [aws_iam_role_policy.task](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy) | resource |
+| [aws_iam_role_policy_attachment.data_exclusions](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy_attachment) | resource |
 | [aws_iam_role_policy_attachment.execution](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy_attachment) | resource |
 | [aws_iam_role_policy_attachment.initial_scan_basic](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy_attachment) | resource |
 | [aws_internet_gateway.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/internet_gateway) | resource |
@@ -244,14 +273,19 @@ No modules.
 | [aws_route_table_association.public](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/route_table_association) | resource |
 | [aws_secretsmanager_secret.collection_token](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/secretsmanager_secret) | resource |
 | [aws_secretsmanager_secret_version.collection_token](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/secretsmanager_secret_version) | resource |
+| [aws_security_group.data](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/security_group) | resource |
 | [aws_security_group.endpoints](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/security_group) | resource |
 | [aws_security_group.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/security_group) | resource |
 | [aws_subnet.private](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/subnet) | resource |
 | [aws_subnet.public](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/subnet) | resource |
 | [aws_vpc.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc) | resource |
+| [aws_vpc_endpoint.dynamodb](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_endpoint) | resource |
 | [aws_vpc_endpoint.ebs](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_endpoint) | resource |
+| [aws_vpc_endpoint.ebs_byo](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_endpoint) | resource |
 | [aws_vpc_endpoint.s3](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_endpoint) | resource |
 | [aws_vpc_security_group_egress_rule.all](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_security_group_egress_rule) | resource |
+| [aws_vpc_security_group_egress_rule.data_dns](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_security_group_egress_rule) | resource |
+| [aws_vpc_security_group_egress_rule.data_https](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_security_group_egress_rule) | resource |
 | [aws_vpc_security_group_ingress_rule.endpoints_https](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_security_group_ingress_rule) | resource |
 | [streamsec_aws_volume_scanner_ack.this](https://registry.terraform.io/providers/streamsec-terraform/streamsec/latest/docs/resources/aws_volume_scanner_ack) | resource |
 | [time_sleep.ecs_service_linked_role](https://registry.terraform.io/providers/hashicorp/time/latest/docs/resources/sleep) | resource |
@@ -260,12 +294,15 @@ No modules.
 | [aws_caller_identity.current](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/caller_identity) | data source |
 | [aws_ecs_clusters.existing](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/ecs_clusters) | data source |
 | [aws_partition.current](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/partition) | data source |
+| [aws_prefix_list.s3](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/prefix_list) | data source |
 | [aws_region.current](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/region) | data source |
 | [aws_route_table.byo_explicit](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/route_table) | data source |
 | [aws_route_table.byo_main](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/route_table) | data source |
 | [aws_route_tables.byo_explicit](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/route_tables) | data source |
+| [aws_route_tables.byo_s3_route](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/route_tables) | data source |
 | [aws_subnet.byo](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/subnet) | data source |
 | [aws_vpc.byo](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/vpc) | data source |
+| [aws_vpc_endpoint_service.dynamodb](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/vpc_endpoint_service) | data source |
 | [aws_vpc_endpoint_service.ebs](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/vpc_endpoint_service) | data source |
 | [aws_vpc_endpoint_service.s3](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/vpc_endpoint_service) | data source |
 | [streamsec_aws_account.this](https://registry.terraform.io/providers/streamsec-terraform/streamsec/latest/docs/data-sources/aws_account) | data source |
@@ -280,12 +317,15 @@ No modules.
 | <a name="input_create_ebs_vpc_endpoint"></a> [create\_ebs\_vpc\_endpoint](#input\_create\_ebs\_vpc\_endpoint) | Create the EBS Direct API interface endpoint so snapshot block reads bypass the NAT Gateway, which is the bulk of the scanner's egress. On by default when the module creates the VPC with a NAT Gateway. With create\_scanner\_vpc = false, true adds one to your VPC without private DNS, which only the scanner uses. With validate\_subnet\_egress = false it goes in the first subnet, whose zone must offer it. | `bool` | `null` | no |
 | <a name="input_create_scanner_vpc"></a> [create\_scanner\_vpc](#input\_create\_scanner\_vpc) | Create a dedicated VPC, subnets, Internet Gateway and NAT Gateway for the scanner. False to use your own private subnets. | `bool` | `true` | no |
 | <a name="input_customer_id"></a> [customer\_id](#input\_customer\_id) | Stream Security workspace id — the same value as the provider's workspace\_id. A wrong value is silent: SBOMs are dropped by ingest and the region still looks healthy. | `string` | `null` | no |
+| <a name="input_data_exclusions"></a> [data\_exclusions](#input\_data\_exclusions) | With scan\_data\_stores: buckets, tables and databases never to read, by name, wildcard (* or ?), 12-digit account ID or ARN. Denied to the data task role in IAM, so the scanner reports them as unreadable; a wildcard bucket's objects are skipped by the scanner, not IAM. At most 40, each up to 128 characters. | `list(string)` | `[]` | no |
+| <a name="input_data_store_types"></a> [data\_store\_types](#input\_data\_store\_types) | With scan\_data\_stores: the store types to read, of s3, dynamodb and rds. Only their permissions are granted; the export bucket, role and KMS key are created only with rds, and the DynamoDB endpoint only with dynamodb. | `set(string)` | <pre>[<br/>  "s3",<br/>  "dynamodb",<br/>  "rds"<br/>]</pre> | no |
 | <a name="input_ephemeral_storage_size_gib"></a> [ephemeral\_storage\_size\_gib](#input\_ephemeral\_storage\_size\_gib) | Ephemeral storage in GiB of a worker task, for the scanner's disk cache. Minimum 21. | `number` | `50` | no |
-| <a name="input_kms_key_arns"></a> [kms\_key\_arns](#input\_kms\_key\_arns) | KMS keys the scanner may use for encrypted volumes. Narrow from ["*"] if you can enumerate your EBS keys. | `list(string)` | <pre>[<br>  "*"<br>]</pre> | no |
+| <a name="input_kms_key_arns"></a> [kms\_key\_arns](#input\_kms\_key\_arns) | KMS keys the scanner may use for encrypted volumes. Narrow from ["*"] if you can enumerate your EBS keys. | `list(string)` | <pre>[<br/>  "*"<br/>]</pre> | no |
 | <a name="input_log_retention_days"></a> [log\_retention\_days](#input\_log\_retention\_days) | Retention in days for the scanner log groups. Must be a CloudWatch retention value, or 0 to keep forever. | `number` | `30` | no |
 | <a name="input_max_concurrent_shards"></a> [max\_concurrent\_shards](#input\_max\_concurrent\_shards) | Maximum child scanner tasks in flight at once. Each consumes one subnet IP address. | `number` | `10` | no |
 | <a name="input_resource_prefix"></a> [resource\_prefix](#input\_resource\_prefix) | Prefix for all created resource names. Max 9 characters, letters/digits/hyphens — IAM role names consume the rest of the 64-char limit. | `string` | `""` | no |
 | <a name="input_scan_ai_workloads"></a> [scan\_ai\_workloads](#input\_scan\_ai\_workloads) | Detect AI/ML framework installs and surface them as workload metadata. | `bool` | `false` | no |
+| <a name="input_scan_data_stores"></a> [scan\_data\_stores](#input\_scan\_data\_stores) | Sample S3 buckets, DynamoDB tables and RDS databases for sensitive data, read only. Databases are read from exports of their automated snapshots, never restored. Adds a data task role with a data policy, an orchestrator role, a security group for data tasks, and, as data\_store\_types chooses, an export bucket, role and KMS key (rds) and a DynamoDB gateway endpoint in the module's VPC with a NAT (dynamodb). Stores tagged stream-data-scan = off are skipped. | `bool` | `false` | no |
 | <a name="input_scan_data_volumes"></a> [scan\_data\_volumes](#input\_scan\_data\_volumes) | Scan each instance's attached data volumes as well as its root volume. Each one is also snapshotted, and large volumes add scan time. EKS persistent volumes are skipped unless scan\_kubernetes\_volumes is true. | `bool` | `true` | no |
 | <a name="input_scan_databases"></a> [scan\_databases](#input\_scan\_databases) | Detect installed databases from their on-disk signatures. Adds a filesystem walk per instance. | `bool` | `false` | no |
 | <a name="input_scan_encrypted_volumes"></a> [scan\_encrypted\_volumes](#input\_scan\_encrypted\_volumes) | Grant the KMS permissions needed to read snapshots of encrypted volumes. Off means those instances report no findings, with no error anywhere. | `bool` | `true` | no |
@@ -317,6 +357,7 @@ No modules.
 | <a name="output_cluster_arn"></a> [cluster\_arn](#output\_cluster\_arn) | ARN of the ECS cluster running the scanner tasks |
 | <a name="output_collection_token_secret_arn"></a> [collection\_token\_secret\_arn](#output\_collection\_token\_secret\_arn) | ARN of the Secrets Manager secret holding the scanner's collection token |
 | <a name="output_collection_token_secret_name"></a> [collection\_token\_secret\_name](#output\_collection\_token\_secret\_name) | Name of the Secrets Manager secret holding the scanner's collection token. Carries a generated suffix, so read it from here rather than reconstructing it. |
+| <a name="output_data_stores_s3_route"></a> [data\_stores\_s3\_route](#output\_data\_stores\_s3\_route) | With scan\_data\_stores (s3 or rds) in your own subnets and validate\_subnet\_egress on: whether they reach S3 through a gateway endpoint, which bills no data; another path may be billed per GB. Null otherwise. |
 | <a name="output_log_group_name"></a> [log\_group\_name](#output\_log\_group\_name) | CloudWatch log group receiving the scanner container logs |
 | <a name="output_nat_gateway_public_ip"></a> [nat\_gateway\_public\_ip](#output\_nat\_gateway\_public\_ip) | Stable egress IP of the scanner's NAT Gateway, for allowlisting in upstream firewalls. Null when create\_scanner\_vpc is false, since egress is then through infrastructure this module does not own, and with scanner\_public\_ip, which has no NAT. |
 | <a name="output_scanner_subnet_ids"></a> [scanner\_subnet\_ids](#output\_scanner\_subnet\_ids) | Subnets the scanner Fargate tasks run in |
