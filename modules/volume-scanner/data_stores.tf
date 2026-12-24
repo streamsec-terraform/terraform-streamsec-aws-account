@@ -39,6 +39,7 @@ locals {
       { name = "COLLECTOR_DATA_EXPORT_NAME", value = local.data_export_name, on = local.scan_rds },
       # The orchestrator launches data children as this role.
       { name = "COLLECTOR_ECS_DATA_TASK_ROLE_ARN", value = one(aws_iam_role.data_task[*].arn), on = var.scan_data_stores },
+      { name = "COLLECTOR_ECS_DATA_SECURITY_GROUP_ID", value = one(aws_security_group.data[*].id), on = var.scan_data_stores },
     ] : { name = pair.name, value = pair.value } if pair.on
   ]
 
@@ -460,6 +461,40 @@ resource "aws_vpc_endpoint" "dynamodb" {
   route_table_ids   = [aws_route_table.private[0].id]
 
   tags = merge(local.tags, { Name = "${local.regional_name}-dynamodb-endpoint" })
+}
+
+# Data children reach S3, DynamoDB, RDS, STS, Stream, the image registry and logs over HTTPS only.
+resource "aws_security_group" "data" {
+  count = var.scan_data_stores ? 1 : 0
+
+  name        = "${local.regional_name}-data-sg"
+  description = "Stream Security EBS Scanner data tasks - HTTPS egress only"
+  vpc_id      = local.scanner_vpc_id
+
+  tags = merge(local.tags, { Name = "${local.regional_name}-data-sg" })
+}
+
+resource "aws_vpc_security_group_egress_rule" "data_https" {
+  count = var.scan_data_stores ? 1 : 0
+
+  security_group_id = aws_security_group.data[0].id
+  description       = "HTTPS to AWS APIs, the image registry and Stream"
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+  cidr_ipv4         = "0.0.0.0/0"
+}
+
+# Your own VPC may use its own DNS servers.
+resource "aws_vpc_security_group_egress_rule" "data_dns" {
+  for_each = var.scan_data_stores && !var.create_scanner_vpc ? toset(["udp", "tcp"]) : toset([])
+
+  security_group_id = aws_security_group.data[0].id
+  description       = "DNS for VPCs with their own DNS servers"
+  ip_protocol       = each.key
+  from_port         = 53
+  to_port           = 53
+  cidr_ipv4         = "0.0.0.0/0"
 }
 
 # In your own subnets, sampled S3 data without an S3 gateway route may be billed per GB

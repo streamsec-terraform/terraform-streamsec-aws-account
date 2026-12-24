@@ -133,6 +133,7 @@ run "data_stores_are_off_by_default" {
       length(aws_iam_role.orchestrator) == 0,
       length(aws_iam_role_policy.data_plan) == 0,
       length(aws_vpc_endpoint.dynamodb) == 0,
+      length(aws_security_group.data) == 0,
     ])
     error_message = "With scan_data_stores unset, nothing of the data-store scan may be created."
   }
@@ -147,7 +148,7 @@ run "data_stores_are_off_by_default" {
       for definition in [aws_ecs_task_definition.this, aws_ecs_task_definition.worker] :
       length(setintersection(
         [for e in jsondecode(definition.container_definitions)[0].environment : e.name],
-        ["COLLECTOR_SCAN_DATA_STORES", "COLLECTOR_ECS_DATA_TASK_ROLE_ARN", "COLLECTOR_DATA_EXPORT_NAME"],
+        ["COLLECTOR_SCAN_DATA_STORES", "COLLECTOR_ECS_DATA_TASK_ROLE_ARN", "COLLECTOR_DATA_EXPORT_NAME", "COLLECTOR_ECS_DATA_SECURITY_GROUP_ID"],
       )) == 0
     ])
     error_message = "A default install's task definitions must not change."
@@ -345,6 +346,27 @@ run "data_stores_on" {
     condition     = output.data_stores_s3_route == null
     error_message = "In the module's own VPC there is no S3 route to report: it has the S3 endpoint."
   }
+
+  assert {
+    condition = alltrue(concat(
+      [
+        aws_security_group.data[0].vpc_id == aws_vpc.this[0].id,
+        aws_vpc_security_group_egress_rule.data_https[0].security_group_id == aws_security_group.data[0].id,
+        aws_vpc_security_group_egress_rule.data_https[0].ip_protocol == "tcp",
+        aws_vpc_security_group_egress_rule.data_https[0].from_port == 443,
+        aws_vpc_security_group_egress_rule.data_https[0].to_port == 443,
+        length(aws_vpc_security_group_egress_rule.data_dns) == 0,
+      ],
+      [
+        for definition in [aws_ecs_task_definition.this, aws_ecs_task_definition.worker] :
+        contains(
+          [for e in jsondecode(definition.container_definitions)[0].environment : "${e.name}=${e.value}"],
+          "COLLECTOR_ECS_DATA_SECURITY_GROUP_ID=${aws_security_group.data[0].id}",
+        )
+      ],
+    ))
+    error_message = "Data children get their own group with only HTTPS out, and both task definitions must name it."
+  }
 }
 
 run "data_exclusions_are_denied_to_the_data_task_role" {
@@ -432,6 +454,11 @@ run "public_ip_layout_adds_no_dynamodb_endpoint" {
     condition     = length(aws_vpc_endpoint.dynamodb) == 0 && length(aws_iam_role.data_task) == 1
     error_message = "The public-IP layout has no NAT to bypass, so table scans get no endpoint."
   }
+
+  assert {
+    condition     = length(aws_security_group.data) == 1 && length(aws_vpc_security_group_egress_rule.data_dns) == 0
+    error_message = "The public-IP layout's data children get the HTTPS-only group, with no DNS rule in the module's VPC."
+  }
 }
 
 run "own_subnets_with_an_s3_gateway_route" {
@@ -447,6 +474,18 @@ run "own_subnets_with_an_s3_gateway_route" {
   assert {
     condition     = length(aws_vpc_endpoint.dynamodb) == 0
     error_message = "No endpoint may be added to a VPC the module does not own."
+  }
+
+  assert {
+    condition = alltrue([
+      aws_security_group.data[0].vpc_id == "vpc-scanner",
+      length(aws_vpc_security_group_egress_rule.data_https) == 1,
+      { for k, r in aws_vpc_security_group_egress_rule.data_dns : k => [r.from_port, r.to_port, r.cidr_ipv4] } == {
+        tcp = [53, 53, "0.0.0.0/0"]
+        udp = [53, 53, "0.0.0.0/0"]
+      },
+    ])
+    error_message = "In your own VPC, data children's group also allows DNS, since the VPC may use its own DNS servers."
   }
 
   assert {
