@@ -161,6 +161,9 @@ resource "aws_iam_role_policy" "this" {
 resource "streamsec_aws_scanner_access_ack" "this" {
   hub_account_id         = local.hub_account_id
   spoke_cloud_account_id = data.aws_caller_identity.current.account_id
+  # The data role and the store types it covers; unset when off, as before.
+  scan_data_stores = var.scan_data_stores ? true : null
+  data_store_types = var.scan_data_stores ? var.data_store_types : null
 
   depends_on = [
     aws_iam_role.this,

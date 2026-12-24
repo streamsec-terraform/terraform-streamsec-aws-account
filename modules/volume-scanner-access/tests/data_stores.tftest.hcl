@@ -71,6 +71,11 @@ run "data_stores_are_off_by_default" {
     condition     = length(module.data_export) == 0 && length(aws_iam_role_policy.data_stores) == 0 && length(aws_iam_role.data) == 0
     error_message = "With scan_data_stores unset, nothing of the data-store scan may be created."
   }
+
+  assert {
+    condition     = streamsec_aws_scanner_access_ack.this.scan_data_stores == null && streamsec_aws_scanner_access_ack.this.data_store_types == null
+    error_message = "With scan_data_stores unset, the acknowledgement must carry no data role, as before."
+  }
 }
 
 # apply: the role's id, which the policy names, is known only then.
@@ -84,6 +89,11 @@ run "data_stores_on_export_in_the_providers_region" {
   assert {
     condition     = keys(module.data_export) == ["eu-west-1"]
     error_message = "With no data_export_regions, the export set goes in the provider's Region."
+  }
+
+  assert {
+    condition     = streamsec_aws_scanner_access_ack.this.scan_data_stores == true && streamsec_aws_scanner_access_ack.this.data_store_types == toset(["s3", "dynamodb", "rds"])
+    error_message = "By default the acknowledgement must report the data role with all three types."
   }
 
   assert {
@@ -246,6 +256,11 @@ run "without_rds_no_export_sets_and_no_database_grants" {
   assert {
     condition     = length(module.data_export) == 0
     error_message = "Without rds, no export set may be created in any Region."
+  }
+
+  assert {
+    condition     = streamsec_aws_scanner_access_ack.this.scan_data_stores == true && streamsec_aws_scanner_access_ack.this.data_store_types == toset(["s3"])
+    error_message = "The acknowledgement must report the data role with only the chosen types."
   }
 }
 
