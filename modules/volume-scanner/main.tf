@@ -517,6 +517,8 @@ resource "aws_cloudwatch_event_target" "daily" {
     aws_route.public_internet,
     aws_route_table_association.public,
     aws_vpc_security_group_egress_rule.all,
+    aws_vpc_security_group_egress_rule.data_https,
+    aws_vpc_security_group_egress_rule.data_dns,
     # Private DNS points the EBS API at the endpoint ENI; scanning before its ingress rule fails.
     aws_vpc_endpoint.ebs,
     aws_vpc_endpoint.ebs_byo,
@@ -600,6 +602,8 @@ resource "aws_lambda_invocation" "initial_scan" {
     aws_route.public_internet,
     aws_route_table_association.public,
     aws_vpc_security_group_egress_rule.all,
+    aws_vpc_security_group_egress_rule.data_https,
+    aws_vpc_security_group_egress_rule.data_dns,
     aws_vpc_endpoint.ebs,
     aws_vpc_endpoint.ebs_byo,
     aws_vpc_endpoint.s3,
