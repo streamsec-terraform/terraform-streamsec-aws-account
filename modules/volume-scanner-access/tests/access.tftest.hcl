@@ -241,6 +241,7 @@ run "policy_mirrors_the_cloudformation_access_stack" {
       "WorkloadDiscoveryGet",
       "WorkloadImageAuth",
       "WorkloadImagePull",
+      "ImagesAtRestList",
     ]
     error_message = "The policy must hold the CloudFormation access stack's statements, no more, no fewer, in its order."
   }
@@ -249,7 +250,7 @@ run "policy_mirrors_the_cloudformation_access_stack" {
     condition = jsonencode([for s in jsondecode(aws_iam_role_policy.this.policy).Statement : s if s.Sid == "Discover"][0]) == jsonencode({
       Sid      = "Discover"
       Effect   = "Allow"
-      Action   = ["ec2:DescribeInstances", "ec2:DescribeVolumes", "ec2:DescribeSnapshots"]
+      Action   = ["ec2:DescribeInstances", "ec2:DescribeVolumes", "ec2:DescribeSnapshots", "ec2:DescribeImages"]
       Resource = "*"
     })
     error_message = "Discover differs from the CloudFormation access stack."
@@ -362,6 +363,16 @@ run "policy_mirrors_the_cloudformation_access_stack" {
       Resource = "arn:aws:ecr:*:*:repository/*"
     })
     error_message = "WorkloadImagePull differs from the CloudFormation access stack."
+  }
+
+  assert {
+    condition = jsonencode([for s in jsondecode(aws_iam_role_policy.this.policy).Statement : s if s.Sid == "ImagesAtRestList"][0]) == jsonencode({
+      Sid      = "ImagesAtRestList"
+      Effect   = "Allow"
+      Action   = ["ecr:DescribeRepositories", "ecr:DescribeImages"]
+      Resource = "arn:aws:ecr:*:*:repository/*"
+    })
+    error_message = "ImagesAtRestList differs from the CloudFormation access stack."
   }
 }
 
