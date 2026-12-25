@@ -54,6 +54,12 @@ locals {
       ]
       Resource = "arn:${local.partition}:ecr:*:*:repository/*"
     },
+    {
+      Sid      = "ImagesAtRestList"
+      Effect   = "Allow"
+      Action   = ["ecr:DescribeRepositories", "ecr:DescribeImages"]
+      Resource = "arn:${local.partition}:ecr:*:*:repository/*"
+    },
   ]
 
   # kms:ViaService is ec2.<region> only, matching the CloudFormation template.
@@ -186,6 +192,7 @@ resource "aws_iam_role_policy" "task" {
           "ec2:DescribeInstances",
           "ec2:DescribeVolumes",
           "ec2:DescribeSnapshots",
+          "ec2:DescribeImages",
         ]
         Resource = "*"
       },
