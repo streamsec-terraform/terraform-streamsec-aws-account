@@ -55,6 +55,13 @@ variable "scan_kubernetes_volumes" {
   nullable    = false
 }
 
+variable "scan_images_at_rest" {
+  description = "Lets the scanner read every EBS snapshot in this account, not only the ones it creates, so it can scan the disks of your AMIs. That includes your backup snapshots (AWS Backup, Data Lifecycle Manager and manual ones). The scanner never changes or deletes a snapshot it didn't create. False keeps it to its own snapshots, and AMIs aren't scanned."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
 variable "workload_kinds" {
   description = "Workloads to scan besides EC2: \"lambda\", \"ecs\", \"lambda,ecs\", or \"\" to disable. Also gates the matching IAM grants."
   type        = string

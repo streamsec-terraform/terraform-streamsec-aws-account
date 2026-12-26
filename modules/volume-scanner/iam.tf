@@ -253,6 +253,13 @@ resource "aws_iam_role_policy" "task" {
         }
       },
       ],
+      # scan_images_at_rest: any snapshot, for AMI disks, backups included. Read only.
+      [for statement in [{
+        Sid      = "ReadAnySnapshot"
+        Effect   = "Allow"
+        Action   = ["ebs:ListSnapshotBlocks", "ebs:GetSnapshotBlock"]
+        Resource = "arn:${local.partition}:ec2:${local.region}::snapshot/*"
+      }] : statement if var.scan_images_at_rest],
       # Per-kind workload scanning; workload_kinds = "" detaches it entirely.
       local.workload_statements,
       [for statement in local.kms_statements : statement if var.scan_encrypted_volumes],

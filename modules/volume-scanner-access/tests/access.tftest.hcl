@@ -242,6 +242,7 @@ run "policy_mirrors_the_cloudformation_access_stack" {
       "WorkloadImageAuth",
       "WorkloadImagePull",
       "ImagesAtRestList",
+      "ReadAnySnapshot",
     ]
     error_message = "The policy must hold the CloudFormation access stack's statements, no more, no fewer, in its order."
   }
@@ -373,6 +374,32 @@ run "policy_mirrors_the_cloudformation_access_stack" {
       Resource = "arn:aws:ecr:*:*:repository/*"
     })
     error_message = "ImagesAtRestList differs from the CloudFormation access stack."
+  }
+
+  assert {
+    condition = jsonencode([for s in jsondecode(aws_iam_role_policy.this.policy).Statement : s if s.Sid == "ReadAnySnapshot"][0]) == jsonencode({
+      Sid      = "ReadAnySnapshot"
+      Effect   = "Allow"
+      Action   = ["ebs:ListSnapshotBlocks", "ebs:GetSnapshotBlock"]
+      Resource = "arn:aws:ec2:*:*:snapshot/*"
+    })
+    error_message = "ReadAnySnapshot differs from the CloudFormation access stack."
+  }
+}
+
+run "scan_images_at_rest_off_reads_only_the_scanners_own_snapshots" {
+  command = plan
+
+  variables {
+    scan_images_at_rest = false
+  }
+
+  assert {
+    condition = length([
+      for s in jsondecode(aws_iam_role_policy.this.policy).Statement :
+      s if can(regex("snapshot/", jsonencode(s.Resource))) && !can(s.Condition)
+    ]) == 0
+    error_message = "With scan_images_at_rest false, every snapshot grant must need the scanner's tag."
   }
 }
 

@@ -71,7 +71,7 @@ resource "aws_iam_role_policy" "this" {
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Sid      = "Discover"
         Effect   = "Allow"
@@ -158,7 +158,15 @@ resource "aws_iam_role_policy" "this" {
         Action   = ["ecr:DescribeRepositories", "ecr:DescribeImages"]
         Resource = "arn:${local.partition}:ecr:*:*:repository/*"
       },
-    ]
+      ],
+      # scan_images_at_rest: any snapshot, for AMI disks, backups included. Read only.
+      [for statement in [{
+        Sid      = "ReadAnySnapshot"
+        Effect   = "Allow"
+        Action   = ["ebs:ListSnapshotBlocks", "ebs:GetSnapshotBlock"]
+        Resource = "arn:${local.partition}:ec2:*:*:snapshot/*"
+      }] : statement if var.scan_images_at_rest],
+    )
   })
 }
 
