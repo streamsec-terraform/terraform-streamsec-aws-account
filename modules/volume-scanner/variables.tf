@@ -56,7 +56,7 @@ variable "scan_kubernetes_volumes" {
 }
 
 variable "scan_images_at_rest" {
-  description = "Lets the scanner read every EBS snapshot in this account, not only the ones it creates, so it can scan the disks of your AMIs. That includes your backup snapshots (AWS Backup, Data Lifecycle Manager and manual ones). The scanner never changes or deletes a snapshot it didn't create. False keeps it to its own snapshots, and AMIs aren't scanned."
+  description = "Lets the scanner read any EBS snapshot this account can access, not only the ones it creates, so it can scan the disks of your AMIs. That includes your backup snapshots (AWS Backup, Data Lifecycle Manager and manual ones). It changes or deletes only snapshots carrying its own tag, Purpose=ebs-package-collector. False keeps it to those, and AMIs aren't scanned."
   type        = bool
   default     = true
   nullable    = false

@@ -73,7 +73,7 @@ No modules.
 | Name | Description | Type | Default | Required |
 |------|-------------|------|---------|:--------:|
 | <a name="input_hub_account_id"></a> [hub\_account\_id](#input\_hub\_account\_id) | Stream Security id of the hub: the integrated AWS account whose volume scanner scans this one (streamsec\_aws\_account's id, not the 12-digit AWS account id). | `string` | n/a | yes |
-| <a name="input_scan_images_at_rest"></a> [scan\_images\_at\_rest](#input\_scan\_images\_at\_rest) | Lets the scanner read every EBS snapshot in this account, not only the ones it creates, so it can scan the disks of your AMIs. That includes your backup snapshots (AWS Backup, Data Lifecycle Manager and manual ones). The scanner never changes or deletes a snapshot it didn't create. False keeps it to its own snapshots, and AMIs aren't scanned. | `bool` | `true` | no |
+| <a name="input_scan_images_at_rest"></a> [scan\_images\_at\_rest](#input\_scan\_images\_at\_rest) | Lets the scanner read any EBS snapshot this account can access, not only the ones it creates, so it can scan the disks of your AMIs. That includes your backup snapshots (AWS Backup, Data Lifecycle Manager and manual ones). It changes or deletes only snapshots carrying its own tag, Purpose=ebs-package-collector. False keeps it to those, and AMIs aren't scanned. | `bool` | `true` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | A map of additional tags to add to the IAM role | `map(string)` | `{}` | no |
 
 ## Outputs
