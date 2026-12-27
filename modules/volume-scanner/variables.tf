@@ -69,8 +69,8 @@ variable "stopped_vm_scan_day" {
   nullable    = false
 
   validation {
-    condition     = contains(["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], var.stopped_vm_scan_day)
-    error_message = "stopped_vm_scan_day must be a weekday name from Sunday to Saturday."
+    condition     = contains(["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"], lower(var.stopped_vm_scan_day))
+    error_message = "stopped_vm_scan_day must be a weekday name from Sunday to Saturday (any case)."
   }
 }
 
