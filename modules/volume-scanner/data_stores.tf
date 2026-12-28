@@ -26,6 +26,7 @@ locals {
     CopyKeyGrant        = local.db_network
     SourceKeyGrant      = local.scan_rds
     SourceKeyDescribe   = local.scan_rds
+    RdsServiceRole      = local.db_network
   }
 
   # Lower case: RDS stores subnet group names so, and IAM matches ARNs case-sensitively.
@@ -410,6 +411,14 @@ resource "aws_iam_role_policy" "data_stores" {
         Action    = "kms:DescribeKey"
         Resource  = "arn:${local.partition}:kms:${local.region}:${local.account_id}:key/*"
         Condition = { StringEquals = { "kms:ViaService" = "rds.${local.region}.${local.kms_endpoint_suffix}" } }
+      },
+      # The first restore in an account that never used RDS creates RDS's service-linked role.
+      {
+        Sid       = "RdsServiceRole"
+        Effect    = "Allow"
+        Action    = "iam:CreateServiceLinkedRole"
+        Resource  = "arn:${local.partition}:iam::${local.account_id}:role/aws-service-role/rds.amazonaws.com/AWSServiceRoleForRDS"
+        Condition = { StringEquals = { "iam:AWSServiceName" = "rds.amazonaws.com" } }
       },
       # The opt-out tag. A bucket's binds only with S3 ABAC on and a database's only once
       # copied to its snapshots, so the scanner also skips tagged stores itself.

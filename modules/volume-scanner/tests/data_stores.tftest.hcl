@@ -276,6 +276,7 @@ run "data_stores_on" {
       CopyKeyGrant        = ["Allow", "kms:CreateGrant"]
       SourceKeyGrant      = ["Allow", "kms:CreateGrant"]
       SourceKeyDescribe   = ["Allow", "kms:DescribeKey"]
+      RdsServiceRole      = ["Allow", "iam:CreateServiceLinkedRole"]
       DenyOptedOutObjects = ["Deny", "s3:GetObject"]
       DenyOptedOutStores = ["Deny", [
         "s3:GetObject", "s3:ListBucket", "dynamodb:Scan",
@@ -1093,6 +1094,7 @@ run "rds_only_reads_no_buckets_or_tables" {
       CopyKeyGrant       = ["Allow", "kms:CreateGrant"]
       SourceKeyGrant     = ["Allow", "kms:CreateGrant"]
       SourceKeyDescribe  = ["Allow", "kms:DescribeKey"]
+      RdsServiceRole     = ["Allow", "iam:CreateServiceLinkedRole"]
       DenyOptedOutStores = ["Deny", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot"]]
     })
     error_message = "With rds alone, buckets and tables may be neither listed nor read."
