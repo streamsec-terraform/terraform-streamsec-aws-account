@@ -14,6 +14,12 @@ mock_provider "aws" {
   mock_resource "aws_ecs_task_definition" {
     defaults = { arn = "arn:aws:ecs:us-east-1:111111111111:task-definition/streamsec-ebs-scanner-tf:1" }
   }
+  mock_resource "aws_kms_key" {
+    defaults = {
+      arn    = "arn:aws:kms:us-east-1:111111111111:key/00000000-0000-0000-0000-000000000000"
+      key_id = "00000000-0000-0000-0000-000000000000"
+    }
+  }
   mock_data "aws_prefix_list" {
     defaults = { id = "pl-s3" }
   }
@@ -128,6 +134,8 @@ run "data_stores_are_off_by_default" {
       length(aws_subnet.db) == 0,
       length(aws_db_subnet_group.copies) == 0,
       length(aws_security_group.copies) == 0,
+      length(aws_kms_key.copies) == 0,
+      length(aws_kms_alias.copies) == 0,
     ])
     error_message = "With scan_data_stores unset, nothing of the data-store scan may be created."
   }
@@ -142,7 +150,7 @@ run "data_stores_are_off_by_default" {
       for definition in [aws_ecs_task_definition.this, aws_ecs_task_definition.worker] :
       length(setintersection(
         [for e in jsondecode(definition.container_definitions)[0].environment : e.name],
-        ["COLLECTOR_SCAN_DATA_STORES", "COLLECTOR_ECS_DATA_TASK_ROLE_ARN", "COLLECTOR_ECS_DATA_SECURITY_GROUP_ID", "COLLECTOR_DB_SUBNET_GROUP", "COLLECTOR_DB_SECURITY_GROUP_ID"],
+        ["COLLECTOR_SCAN_DATA_STORES", "COLLECTOR_ECS_DATA_TASK_ROLE_ARN", "COLLECTOR_ECS_DATA_SECURITY_GROUP_ID", "COLLECTOR_DB_SUBNET_GROUP", "COLLECTOR_DB_SECURITY_GROUP_ID", "COLLECTOR_DB_COPY_KEY"],
       )) == 0
     ])
     error_message = "A default install's task definitions must not change."
@@ -263,6 +271,8 @@ run "data_stores_on" {
       RestoreCopies       = ["Allow", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CreateDBInstance", "rds:AddTagsToResource"]]
       RestoreFromSources  = ["Allow", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CreateDBInstance"]]
       ChangeOwnCopies     = ["Allow", ["rds:ModifyDBInstance", "rds:ModifyDBCluster", "rds:DeleteDBInstance", "rds:DeleteDBCluster"]]
+      CopyKeyUse          = ["Allow", ["kms:Decrypt", "kms:DescribeKey", "kms:Encrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*"]]
+      CopyKeyGrant        = ["Allow", "kms:CreateGrant"]
       SourceKeyGrant      = ["Allow", "kms:CreateGrant"]
       SourceKeyDescribe   = ["Allow", "kms:DescribeKey"]
       DenyOptedOutObjects = ["Deny", "s3:GetObject"]
@@ -278,7 +288,7 @@ run "data_stores_on" {
     condition = jsonencode({
       for statement in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement :
       statement.Sid => statement.Resource
-      if contains(["DynamoDBRead", "RestoreCopies", "RestoreFromSources", "ChangeOwnCopies"], statement.Sid)
+      if contains(["DynamoDBRead", "RestoreCopies", "RestoreFromSources", "ChangeOwnCopies", "CopyKeyUse", "CopyKeyGrant"], statement.Sid)
       }) == jsonencode({
       DynamoDBRead = "arn:aws:dynamodb:us-east-1:111111111111:table/*"
       RestoreCopies = [
@@ -292,13 +302,17 @@ run "data_stores_on" {
         "arn:aws:rds:us-east-1:111111111111:og:*",
         "arn:aws:rds:us-east-1:111111111111:pg:*",
         "arn:aws:rds:us-east-1:111111111111:cluster-pg:*",
+        "arn:aws:rds:us-east-1:*:snapshot:stream-scan-?????????-??????????",
+        "arn:aws:rds:us-east-1:*:cluster-snapshot:stream-scan-?????????-??????????",
       ]
       ChangeOwnCopies = [
         "arn:aws:rds:us-east-1:111111111111:db:stream-scan-?????????-??????????*",
         "arn:aws:rds:us-east-1:111111111111:cluster:stream-scan-?????????-??????????*",
       ]
+      CopyKeyUse   = aws_kms_key.copies[0].arn
+      CopyKeyGrant = aws_kms_key.copies[0].arn
     })
-    error_message = "Tables, snapshots and the copies' subnet group must be this account's and Region's, and copies only the scanner's names."
+    error_message = "Tables, snapshots and the copies' subnet group must be this account's and Region's, covered accounts' shared copies only the scanner's names, and the copy key only this module's."
   }
 
   assert {
@@ -316,7 +330,7 @@ run "data_stores_on" {
     condition = jsonencode({
       for statement in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement :
       statement.Sid => statement.Condition
-      if contains(["S3Read", "RestoreCopies", "ChangeOwnCopies"], statement.Sid)
+      if contains(["S3Read", "RestoreCopies", "ChangeOwnCopies", "CopyKeyUse", "CopyKeyGrant"], statement.Sid)
       }) == jsonencode({
       S3Read = { StringEquals = { "s3:ResourceAccount" = "111111111111", "aws:RequestedRegion" = "us-east-1" } }
       RestoreCopies = {
@@ -324,8 +338,13 @@ run "data_stores_on" {
         "ForAllValues:StringEquals" = { "aws:TagKeys" = ["streamsec:scanner-copy", "streamsec:scanner-source"] }
       }
       ChangeOwnCopies = { StringEquals = { "aws:ResourceTag/streamsec:scanner-copy" = "true" } }
+      CopyKeyUse      = { StringEquals = { "kms:ViaService" = "rds.us-east-1.amazonaws.com" } }
+      CopyKeyGrant = {
+        StringEquals = { "kms:ViaService" = "rds.us-east-1.amazonaws.com" }
+        Bool         = { "kms:GrantIsForAWSResource" = "true" }
+      }
     })
-    error_message = "S3 reads stay in this account and Region; a copy must be tagged as the scanner's when made, and only such copies changed or deleted."
+    error_message = "S3 reads stay in this account and Region; a copy must be tagged as the scanner's when made, and only such copies changed or deleted; the copy key only through RDS."
   }
 
   # IAM counts the policies with the partition and Region resolved: aws-us-gov is 7 characters
@@ -346,10 +365,57 @@ run "data_stores_on" {
         [
           "COLLECTOR_DB_SUBNET_GROUP=streamsec-scanner-db-tf-us-east-1",
           "COLLECTOR_DB_SECURITY_GROUP_ID=${aws_security_group.copies[0].id}",
+          "COLLECTOR_DB_COPY_KEY=${aws_kms_key.copies[0].arn}",
         ],
-      )) == 2
+      )) == 3
     ])
-    error_message = "Both task definitions must name the copies' subnet group and security group."
+    error_message = "Both task definitions must name the copies' subnet group, security group and copy key."
+  }
+
+  assert {
+    condition = alltrue([
+      aws_kms_key.copies[0].enable_key_rotation,
+      aws_kms_alias.copies[0].name == "alias/streamsec-scanner-db-copy-tf-us-east-1",
+      aws_kms_alias.copies[0].target_key_id == aws_kms_key.copies[0].key_id,
+    ])
+    error_message = "The copy key rotates and is named with the module's -tf marker and the Region."
+  }
+
+  # Pinned: covered accounts' data roles use the copy key only through RDS here.
+  assert {
+    condition = jsonencode(jsondecode(aws_kms_key.copies[0].policy).Statement) == jsonencode([
+      {
+        Sid       = "ThisAccount"
+        Effect    = "Allow"
+        Principal = { AWS = "arn:aws:iam::111111111111:root" }
+        Action    = "kms:*"
+        Resource  = "*"
+      },
+      {
+        Sid       = "SpokeDataRoles"
+        Effect    = "Allow"
+        Principal = { AWS = "*" }
+        Action    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*", "kms:DescribeKey"]
+        Resource  = "*"
+        Condition = {
+          ArnLike      = { "aws:PrincipalArn" = "arn:aws:iam::*:role/StreamScannerSpokeDataRole" }
+          StringEquals = { "kms:ViaService" = "rds.us-east-1.amazonaws.com" }
+        }
+      },
+      {
+        Sid       = "SpokeDataRoleGrants"
+        Effect    = "Allow"
+        Principal = { AWS = "*" }
+        Action    = "kms:CreateGrant"
+        Resource  = "*"
+        Condition = {
+          ArnLike      = { "aws:PrincipalArn" = "arn:aws:iam::*:role/StreamScannerSpokeDataRole" }
+          StringEquals = { "kms:ViaService" = "rds.us-east-1.amazonaws.com" }
+          Bool         = { "kms:GrantIsForAWSResource" = "true" }
+        }
+      },
+    ])
+    error_message = "The copy key's policy changed."
   }
 
   # The module's VPC gets a second block with one private subnet in each of two zones.
@@ -598,7 +664,8 @@ run "own_subnets_without_an_s3_gateway_route_are_reported_not_refused" {
 
 # Two scanners in one account and Region each get their own subnet group and security group.
 run "copies_network_follows_resource_prefix" {
-  command = plan
+  # apply: the data policy names the copy key's ARN, known only then.
+  command = apply
 
   variables {
     scan_data_stores = true
@@ -618,8 +685,17 @@ run "copies_network_follows_resource_prefix" {
         flatten([for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Resource if s.Sid == "RestoreFromSources"]),
         "arn:aws:rds:ap-southeast-1:111111111111:subgrp:teamb1234-streamsec-scanner-db-tf-ap-southeast-1",
       ),
+      contains(
+        flatten([for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Resource if s.Sid == "RestoreFromSources"]),
+        "arn:aws:rds:ap-southeast-1:*:snapshot:stream-scan-?????????-??????????",
+      ),
+      aws_kms_alias.copies[0].name == "alias/TeamB1234-streamsec-scanner-db-copy-tf-ap-southeast-1",
+      alltrue([
+        for s in jsondecode(aws_kms_key.copies[0].policy).Statement :
+        s.Condition.StringEquals["kms:ViaService"] == "rds.ap-southeast-1.amazonaws.com" if s.Sid != "ThisAccount"
+      ]),
     ])
-    error_message = "The subnet group, in the lower case RDS keeps, and the copies' security group must carry resource_prefix and the Region, and the policy must name that subnet group."
+    error_message = "The subnet group, in the lower case RDS keeps, the copies' security group and the copy key's alias must carry resource_prefix and the Region, and the policies must name that subnet group and Region."
   }
 }
 
@@ -657,6 +733,8 @@ run "without_rds_no_copies_network_and_no_database_grants" {
       length(aws_db_subnet_group.copies) == 0,
       length(aws_security_group.copies) == 0,
       length(aws_vpc_security_group_egress_rule.data_copies) == 0,
+      length(aws_kms_key.copies) == 0,
+      length(aws_kms_alias.copies) == 0,
       length(aws_vpc_endpoint.dynamodb) == 1,
       streamsec_aws_volume_scanner_ack.this.data_store_types == toset(["s3", "dynamodb"]),
     ])
@@ -703,8 +781,9 @@ run "s3_only_reads_no_tables" {
       length(aws_vpc_security_group_ingress_rule.copies) == 0,
       length(aws_vpc_security_group_egress_rule.data_copies) == 0,
       length(aws_vpc_security_group_egress_rule.data_https) == 1,
+      length(aws_kms_key.copies) == 0,
     ])
-    error_message = "With s3 alone, no network for database copies may be created."
+    error_message = "With s3 alone, no network or key for database copies may be created."
   }
 }
 
@@ -748,8 +827,10 @@ run "rds_in_own_vpc_without_db_subnets_lists_databases_only" {
       length(aws_security_group.copies) == 0,
       length(aws_vpc_security_group_egress_rule.data_copies) == 0,
       length(data.aws_subnet.db) == 0,
+      length(aws_kms_key.copies) == 0,
+      length(aws_kms_alias.copies) == 0,
     ])
-    error_message = "Without db_subnet_ids, no network for database copies may be created."
+    error_message = "Without db_subnet_ids, no network or key for database copies may be created."
   }
 
   assert {
@@ -796,6 +877,10 @@ run "own_vpc_db_subnets_make_the_copies_subnet_group" {
       contains(
         [for e in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].environment : "${e.name}=${e.value}"],
         "COLLECTOR_DB_SUBNET_GROUP=streamsec-scanner-db-tf-us-east-1",
+      ),
+      contains(
+        [for e in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].environment : "${e.name}=${e.value}"],
+        "COLLECTOR_DB_COPY_KEY=${aws_kms_key.copies[0].arn}",
       ),
       contains([for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Sid], "RestoreCopies"),
     ])
@@ -951,6 +1036,8 @@ run "rds_only_reads_no_buckets_or_tables" {
       RestoreCopies      = ["Allow", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CreateDBInstance", "rds:AddTagsToResource"]]
       RestoreFromSources = ["Allow", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CreateDBInstance"]]
       ChangeOwnCopies    = ["Allow", ["rds:ModifyDBInstance", "rds:ModifyDBCluster", "rds:DeleteDBInstance", "rds:DeleteDBCluster"]]
+      CopyKeyUse         = ["Allow", ["kms:Decrypt", "kms:DescribeKey", "kms:Encrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*"]]
+      CopyKeyGrant       = ["Allow", "kms:CreateGrant"]
       SourceKeyGrant     = ["Allow", "kms:CreateGrant"]
       SourceKeyDescribe  = ["Allow", "kms:DescribeKey"]
       DenyOptedOutStores = ["Deny", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot"]]

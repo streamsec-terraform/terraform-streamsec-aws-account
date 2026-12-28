@@ -104,7 +104,7 @@ run "data_stores_on" {
     error_message = "The data role must trust only the hub's data task role names, with the hub's external id."
   }
 
-  # The hub's reads (../volume-scanner/tests/data_stores.tftest.hcl), for every Region, without its restore.
+  # The hub's reads (../volume-scanner/tests/data_stores.tftest.hcl), for every Region; databases are copied for the hub.
   assert {
     condition = jsonencode({
       for statement in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement :
@@ -118,12 +118,28 @@ run "data_stores_on" {
         "s3:GetBucketLocation", "s3:GetBucketRequestPayment", "s3:GetBucketTagging",
         "s3:GetInventoryConfiguration", "s3:ListBucket", "s3:GetObject",
       ], ["arn:aws:s3:::*", "arn:aws:s3:::*/*"]]
-      DynamoDBRead        = ["Allow", ["dynamodb:DescribeTable", "dynamodb:ListTagsOfResource", "dynamodb:Scan"], "arn:aws:dynamodb:*:444455556666:table/*"]
-      DecryptDataStores   = ["Allow", "kms:Decrypt", "*"]
+      DynamoDBRead      = ["Allow", ["dynamodb:DescribeTable", "dynamodb:ListTagsOfResource", "dynamodb:Scan"], "arn:aws:dynamodb:*:444455556666:table/*"]
+      DecryptDataStores = ["Allow", "kms:Decrypt", "*"]
+      CopyFromSources = ["Allow", ["rds:CopyDBSnapshot", "rds:CopyDBClusterSnapshot"], [
+        "arn:aws:rds:*:444455556666:snapshot:rds:*",
+        "arn:aws:rds:*:444455556666:cluster-snapshot:rds:*",
+      ]]
+      CopyToOwnCopies = ["Allow", ["rds:CopyDBSnapshot", "rds:CopyDBClusterSnapshot", "rds:AddTagsToResource"], [
+        "arn:aws:rds:*:444455556666:snapshot:stream-scan-?????????-??????????",
+        "arn:aws:rds:*:444455556666:cluster-snapshot:stream-scan-?????????-??????????",
+      ]]
+      ShareAndDeleteCopies = ["Allow", [
+        "rds:ModifyDBSnapshotAttribute", "rds:ModifyDBClusterSnapshotAttribute", "rds:DeleteDBSnapshot", "rds:DeleteDBClusterSnapshot",
+        ], [
+        "arn:aws:rds:*:444455556666:snapshot:stream-scan-?????????-??????????",
+        "arn:aws:rds:*:444455556666:cluster-snapshot:stream-scan-?????????-??????????",
+      ]]
+      CopyKeyUse          = ["Allow", ["kms:Encrypt", "kms:Decrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*", "kms:DescribeKey"], "*"]
+      CopyKeyGrant        = ["Allow", "kms:CreateGrant", "*"]
       DenyOptedOutObjects = ["Deny", "s3:GetObject", "arn:aws:s3:::*/*"]
       DenyOptedOutStores = ["Deny", [
         "s3:GetObject", "s3:ListBucket", "dynamodb:Scan",
-        "rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot",
+        "rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CopyDBSnapshot", "rds:CopyDBClusterSnapshot",
       ], "*"]
     })
     error_message = "The spoke data policy changed."
@@ -133,24 +149,46 @@ run "data_stores_on" {
     condition = jsonencode({
       for statement in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement :
       statement.Sid => statement.Condition
-      if !contains(["DataStoresList", "DynamoDBRead"], statement.Sid)
+      if !contains(["DataStoresList", "DynamoDBRead", "CopyFromSources"], statement.Sid)
       }) == jsonencode({
-      S3Read              = { StringEquals = { "s3:ResourceAccount" = "444455556666" } }
-      DecryptDataStores   = { StringLike = { "kms:ViaService" = ["s3.*.amazonaws.com", "dynamodb.*.amazonaws.com"] } }
+      S3Read            = { StringEquals = { "s3:ResourceAccount" = "444455556666" } }
+      DecryptDataStores = { StringLike = { "kms:ViaService" = ["s3.*.amazonaws.com", "dynamodb.*.amazonaws.com"] } }
+      CopyToOwnCopies = {
+        StringEquals                = { "aws:RequestTag/streamsec:scanner-copy" = "true" }
+        "ForAllValues:StringEquals" = { "aws:TagKeys" = ["streamsec:scanner-copy", "streamsec:scanner-source"] }
+      }
+      ShareAndDeleteCopies = { StringEquals = { "aws:ResourceTag/streamsec:scanner-copy" = "true" } }
+      CopyKeyUse           = { StringLike = { "kms:ViaService" = "rds.*.amazonaws.com" } }
+      CopyKeyGrant = {
+        StringLike = { "kms:ViaService" = "rds.*.amazonaws.com" }
+        Bool       = { "kms:GrantIsForAWSResource" = "true" }
+      }
       DenyOptedOutObjects = { StringEqualsIgnoreCase = { "s3:ExistingObjectTag/stream-data-scan" = "off" } }
       DenyOptedOutStores  = { StringEqualsIgnoreCase = { "aws:ResourceTag/stream-data-scan" = "off" } }
     })
-    error_message = "This account's buckets only, keys only through S3 and DynamoDB, and the stream-data-scan = off opt-out."
+    error_message = "This account's buckets only, keys only through S3, DynamoDB and RDS, copies tagged as the scanner's with no other tag, only such copies shared or deleted, and the stream-data-scan = off opt-out."
   }
 
-  # Spoke databases are listed only: nothing here may restore, copy, share, change or delete one.
+  # Spoke databases are copied only: the scanner's own snapshot copies are the only RDS resources it may change or delete.
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement :
+      alltrue([for r in flatten([s.Resource]) : strcontains(r, ":snapshot:stream-scan-") || strcontains(r, ":cluster-snapshot:stream-scan-")])
+      if s.Effect == "Allow" && anytrue([for a in flatten([s.Action]) : startswith(a, "rds:Modify") || startswith(a, "rds:Delete") || a == "rds:AddTagsToResource"])
+    ])
+    error_message = "The spoke data role may change, tag or delete only the scanner's snapshot copies."
+  }
+
   assert {
     condition = alltrue([
       for action in flatten([
         for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Action if s.Effect == "Allow"
-      ]) : !startswith(action, "rds:") || startswith(action, "rds:Describe") || action == "rds:ListTagsForResource"
+        ]) : !startswith(action, "rds:") || startswith(action, "rds:Describe") || contains([
+        "rds:ListTagsForResource", "rds:CopyDBSnapshot", "rds:CopyDBClusterSnapshot", "rds:AddTagsToResource",
+        "rds:ModifyDBSnapshotAttribute", "rds:ModifyDBClusterSnapshotAttribute", "rds:DeleteDBSnapshot", "rds:DeleteDBClusterSnapshot",
+      ], action)
     ])
-    error_message = "The spoke data role may only describe databases and snapshots and list their tags."
+    error_message = "The spoke data role may not restore, change or delete a database, or act on any other RDS resource."
   }
 }
 
@@ -196,12 +234,41 @@ run "rds_only_reads_no_buckets_or_tables" {
 
   assert {
     condition = alltrue([
-      [for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Sid] == ["DataStoresList", "DenyOptedOutStores"],
+      [for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Sid] == [
+        "DataStoresList", "CopyFromSources", "CopyToOwnCopies", "ShareAndDeleteCopies", "CopyKeyUse", "CopyKeyGrant", "DenyOptedOutStores",
+      ],
       !strcontains(aws_iam_role_policy.data_stores[0].policy, "s3:"),
       !strcontains(aws_iam_role_policy.data_stores[0].policy, "dynamodb:"),
-      !strcontains(aws_iam_role_policy.data_stores[0].policy, "kms:"),
+      !strcontains(aws_iam_role_policy.data_stores[0].policy, "s3."),
     ])
-    error_message = "With rds alone, the spoke only lists databases and grants no bucket, table or key use."
+    error_message = "With rds alone, the spoke copies databases' snapshots and grants no bucket or table use, nor key use outside RDS."
+  }
+}
+
+# aws-cn endpoints end .amazonaws.com.cn.
+run "rds_key_use_follows_the_partition" {
+  command = plan
+
+  variables {
+    scan_data_stores = true
+    data_store_types = ["rds"]
+  }
+
+  override_data {
+    target = data.aws_partition.current
+    values = { partition = "aws-cn" }
+  }
+
+  assert {
+    condition = jsonencode([
+      for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Condition.StringLike["kms:ViaService"] if startswith(s.Sid, "CopyKey")
+    ]) == jsonencode(["rds.*.amazonaws.com.cn", "rds.*.amazonaws.com.cn"])
+    error_message = "In aws-cn, keys are used through RDS's .amazonaws.com.cn endpoints."
+  }
+
+  assert {
+    condition     = jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement[1].Resource[0] == "arn:aws-cn:rds:*:444455556666:snapshot:rds:*"
+    error_message = "Snapshot ARNs follow the partition."
   }
 }
 

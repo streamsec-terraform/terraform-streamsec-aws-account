@@ -21,6 +21,8 @@ locals {
     RestoreCopies       = local.db_network
     RestoreFromSources  = local.db_network
     ChangeOwnCopies     = local.db_network
+    CopyKeyUse          = local.db_network
+    CopyKeyGrant        = local.db_network
     SourceKeyGrant      = local.scan_rds
     SourceKeyDescribe   = local.scan_rds
   }
@@ -31,6 +33,10 @@ locals {
   # The scanner's copies: named stream-scan-<id> and tagged streamsec:scanner-copy = true.
   # The scanner's copy ids have this form, so no customer database can match by chance.
   db_copy_arns = ["${local.rds_arn_prefix}:db:stream-scan-?????????-??????????*", "${local.rds_arn_prefix}:cluster:stream-scan-?????????-??????????*"]
+  # Covered accounts' snapshot copies, shared with this account under the copy key.
+  spoke_copy_snapshot_arns = [
+    for type in ["snapshot", "cluster-snapshot"] : "arn:${local.partition}:rds:${local.region}:*:${type}:stream-scan-?????????-??????????"
+  ]
 
   # Only when on, so a default install's task definitions stay as they are.
   data_stores_environment = [
@@ -42,6 +48,7 @@ locals {
       # Where database copies go. Unset without db_subnet_ids in your own VPC: the scanner reports it.
       { name = "COLLECTOR_DB_SUBNET_GROUP", value = one(aws_db_subnet_group.copies[*].name), on = local.db_network },
       { name = "COLLECTOR_DB_SECURITY_GROUP_ID", value = one(aws_security_group.copies[*].id), on = local.db_network },
+      { name = "COLLECTOR_DB_COPY_KEY", value = one(aws_kms_key.copies[*].arn), on = local.db_network },
     ] : { name = pair.name, value = pair.value } if pair.on
   ]
 
@@ -256,7 +263,7 @@ resource "aws_iam_role_policy" "data_plan" {
   })
 }
 
-# ../volume-scanner-access grants spokes the same reads, for every Region, but no database restore.
+# ../volume-scanner-access grants spokes the same reads, for every Region; their database copies are restored here.
 resource "aws_iam_role_policy" "data_stores" {
   count = var.scan_data_stores ? 1 : 0
 
@@ -320,7 +327,7 @@ resource "aws_iam_role_policy" "data_stores" {
           ) }
         }
       },
-      # A copy from this account's automated snapshots, named and tagged as the scanner's at create, with no other tag.
+      # A copy from this account's automated snapshots or a covered account's shared copy, named and tagged as the scanner's at create, with no other tag.
       {
         Sid      = "RestoreCopies"
         Effect   = "Allow"
@@ -335,14 +342,14 @@ resource "aws_iam_role_policy" "data_stores" {
         Sid    = "RestoreFromSources"
         Effect = "Allow"
         Action = ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CreateDBInstance"]
-        Resource = [
+        Resource = concat([
           "${local.rds_arn_prefix}:snapshot:rds:*",
           "${local.rds_arn_prefix}:cluster-snapshot:rds:*",
           "${local.rds_arn_prefix}:subgrp:${local.db_subnet_group_name}",
           "${local.rds_arn_prefix}:og:*",
           "${local.rds_arn_prefix}:pg:*",
           "${local.rds_arn_prefix}:cluster-pg:*",
-        ]
+        ], local.spoke_copy_snapshot_arns)
       },
       # A copy's master password, and its deletion after the read.
       {
@@ -351,6 +358,24 @@ resource "aws_iam_role_policy" "data_stores" {
         Action    = ["rds:ModifyDBInstance", "rds:ModifyDBCluster", "rds:DeleteDBInstance", "rds:DeleteDBCluster"]
         Resource  = local.db_copy_arns
         Condition = { StringEquals = { "aws:ResourceTag/streamsec:scanner-copy" = "true" } }
+      },
+      # The copy key, which encrypts covered accounts' shared snapshots, only through RDS.
+      {
+        Sid       = "CopyKeyUse"
+        Effect    = "Allow"
+        Action    = ["kms:Decrypt", "kms:DescribeKey", "kms:Encrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*"]
+        Resource  = one(aws_kms_key.copies[*].arn)
+        Condition = { StringEquals = { "kms:ViaService" = "rds.${local.region}.${local.kms_endpoint_suffix}" } }
+      },
+      {
+        Sid      = "CopyKeyGrant"
+        Effect   = "Allow"
+        Action   = "kms:CreateGrant"
+        Resource = one(aws_kms_key.copies[*].arn)
+        Condition = {
+          StringEquals = { "kms:ViaService" = "rds.${local.region}.${local.kms_endpoint_suffix}" }
+          Bool         = { "kms:GrantIsForAWSResource" = "true" }
+        }
       },
       # A snapshot's own key: through RDS, for an AWS resource, this account's keys, RDS's operations.
       {
@@ -471,8 +496,8 @@ resource "aws_vpc_security_group_egress_rule" "data_dns" {
 }
 
 ################################################################################
-# Database copies (rds): a DB subnet group in two zones and a security group
-# that admits only data tasks
+# Database copies (rds): a DB subnet group in two zones, a security group
+# that admits only data tasks, and the key for covered accounts' copies
 ################################################################################
 
 locals {
@@ -591,6 +616,60 @@ resource "aws_vpc_security_group_egress_rule" "data_copies" {
   from_port                    = each.value
   to_port                      = each.value
   referenced_security_group_id = aws_security_group.copies[0].id
+}
+
+# Covered accounts copy their snapshots under this key and share them with this account only.
+resource "aws_kms_key" "copies" {
+  count = local.db_network ? 1 : 0
+
+  description         = "Stream Security scanner database copies"
+  enable_key_rotation = true
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "ThisAccount"
+        Effect    = "Allow"
+        Principal = { AWS = "arn:${local.partition}:iam::${local.account_id}:root" }
+        Action    = "kms:*"
+        Resource  = "*"
+      },
+      # Covered accounts' data roles, only through RDS in this Region.
+      {
+        Sid       = "SpokeDataRoles"
+        Effect    = "Allow"
+        Principal = { AWS = "*" }
+        Action    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*", "kms:DescribeKey"]
+        Resource  = "*"
+        Condition = {
+          ArnLike      = { "aws:PrincipalArn" = "arn:${local.partition}:iam::*:role/StreamScannerSpokeDataRole" }
+          StringEquals = { "kms:ViaService" = "rds.${local.region}.${local.kms_endpoint_suffix}" }
+        }
+      },
+      {
+        Sid       = "SpokeDataRoleGrants"
+        Effect    = "Allow"
+        Principal = { AWS = "*" }
+        Action    = "kms:CreateGrant"
+        Resource  = "*"
+        Condition = {
+          ArnLike      = { "aws:PrincipalArn" = "arn:${local.partition}:iam::*:role/StreamScannerSpokeDataRole" }
+          StringEquals = { "kms:ViaService" = "rds.${local.region}.${local.kms_endpoint_suffix}" }
+          Bool         = { "kms:GrantIsForAWSResource" = "true" }
+        }
+      },
+    ]
+  })
+
+  tags = merge(local.tags, { Name = "${local.name_prefix}streamsec-scanner-db-copy-tf-${local.region}" })
+}
+
+resource "aws_kms_alias" "copies" {
+  count = local.db_network ? 1 : 0
+
+  name          = "alias/${local.name_prefix}streamsec-scanner-db-copy-tf-${local.region}"
+  target_key_id = aws_kms_key.copies[0].key_id
 }
 
 # In your own subnets, sampled S3 data without an S3 gateway route may be billed per GB

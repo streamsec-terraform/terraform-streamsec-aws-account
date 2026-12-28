@@ -1,5 +1,5 @@
 ################################################################################
-# Data stores (scan_data_stores): read only; databases are listed, not read
+# Data stores (scan_data_stores): read only; databases through snapshot copies shared with the hub
 ################################################################################
 
 locals {
@@ -11,11 +11,21 @@ locals {
   scan_rds      = var.scan_data_stores && contains(var.data_store_types, "rds")
   # The data policy's statements for some types only, by Sid; the rest serve every type.
   data_statement_on = {
-    S3Read              = local.scan_s3
-    DenyOptedOutObjects = local.scan_s3
-    DynamoDBRead        = local.scan_dynamodb
-    DecryptDataStores   = local.scan_s3 || local.scan_dynamodb
+    S3Read               = local.scan_s3
+    DenyOptedOutObjects  = local.scan_s3
+    DynamoDBRead         = local.scan_dynamodb
+    DecryptDataStores    = local.scan_s3 || local.scan_dynamodb
+    CopyFromSources      = local.scan_rds
+    CopyToOwnCopies      = local.scan_rds
+    ShareAndDeleteCopies = local.scan_rds
+    CopyKeyUse           = local.scan_rds
+    CopyKeyGrant         = local.scan_rds
   }
+
+  # This account's snapshot copies, in the scanner's id form, so no snapshot of yours can match by chance.
+  snapshot_copy_arns = [
+    for type in ["snapshot", "cluster-snapshot"] : "arn:${local.partition}:rds:*:${local.account_id}:${type}:stream-scan-?????????-??????????"
+  ]
 }
 
 # Data reads on their own role, which only the hub's data task role may assume, so the hub's
@@ -51,7 +61,7 @@ resource "aws_iam_role" "data" {
   tags = merge(var.tags, { "streamsec:component" = "scanner-access" })
 }
 
-# The hub's own data reads in ../volume-scanner, for every Region; databases are only listed.
+# The hub's own data reads in ../volume-scanner, for every Region; databases are copied for the hub to restore.
 resource "aws_iam_role_policy" "data_stores" {
   count = var.scan_data_stores ? 1 : 0
 
@@ -113,6 +123,52 @@ resource "aws_iam_role_policy" "data_stores" {
           ) }
         }
       },
+      # A database's latest automated snapshot, copied under the hub's key to a copy tagged as the scanner's.
+      {
+        Sid    = "CopyFromSources"
+        Effect = "Allow"
+        Action = ["rds:CopyDBSnapshot", "rds:CopyDBClusterSnapshot"]
+        Resource = [
+          "arn:${local.partition}:rds:*:${local.account_id}:snapshot:rds:*",
+          "arn:${local.partition}:rds:*:${local.account_id}:cluster-snapshot:rds:*",
+        ]
+      },
+      {
+        Sid      = "CopyToOwnCopies"
+        Effect   = "Allow"
+        Action   = ["rds:CopyDBSnapshot", "rds:CopyDBClusterSnapshot", "rds:AddTagsToResource"]
+        Resource = local.snapshot_copy_arns
+        Condition = {
+          StringEquals                = { "aws:RequestTag/streamsec:scanner-copy" = "true" }
+          "ForAllValues:StringEquals" = { "aws:TagKeys" = ["streamsec:scanner-copy", "streamsec:scanner-source"] }
+        }
+      },
+      # A copy is shared with the hub, and deleted after the hub's read; nothing else is changed or deleted.
+      {
+        Sid       = "ShareAndDeleteCopies"
+        Effect    = "Allow"
+        Action    = ["rds:ModifyDBSnapshotAttribute", "rds:ModifyDBClusterSnapshotAttribute", "rds:DeleteDBSnapshot", "rds:DeleteDBClusterSnapshot"]
+        Resource  = local.snapshot_copy_arns
+        Condition = { StringEquals = { "aws:ResourceTag/streamsec:scanner-copy" = "true" } }
+      },
+      # The source snapshot's key and the hub's copy key, only through RDS.
+      {
+        Sid       = "CopyKeyUse"
+        Effect    = "Allow"
+        Action    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*", "kms:DescribeKey"]
+        Resource  = "*"
+        Condition = { StringLike = { "kms:ViaService" = "rds.*.${local.endpoint_suffix}" } }
+      },
+      {
+        Sid      = "CopyKeyGrant"
+        Effect   = "Allow"
+        Action   = "kms:CreateGrant"
+        Resource = "*"
+        Condition = {
+          StringLike = { "kms:ViaService" = "rds.*.${local.endpoint_suffix}" }
+          Bool       = { "kms:GrantIsForAWSResource" = "true" }
+        }
+      },
       {
         Sid       = "DenyOptedOutObjects"
         Effect    = "Deny"
@@ -126,7 +182,7 @@ resource "aws_iam_role_policy" "data_stores" {
         Action = concat(
           local.scan_s3 ? ["s3:GetObject", "s3:ListBucket"] : [],
           local.scan_dynamodb ? ["dynamodb:Scan"] : [],
-          local.scan_rds ? ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot"] : [],
+          local.scan_rds ? ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CopyDBSnapshot", "rds:CopyDBClusterSnapshot"] : [],
         )
         Resource  = "*"
         Condition = { StringEqualsIgnoreCase = { "aws:ResourceTag/stream-data-scan" = "off" } }
