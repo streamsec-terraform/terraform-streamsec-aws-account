@@ -9,6 +9,13 @@ variable "hub_account_id" {
   }
 }
 
+variable "scan_images_at_rest" {
+  description = "Lets the scanner read any EBS snapshot this account can access, not only the ones it creates, so it can scan the disks of your AMIs. That includes your backup snapshots (AWS Backup, Data Lifecycle Manager and manual ones). It changes or deletes only snapshots carrying its own tag, Purpose=ebs-package-collector. False keeps it to those, and AMIs aren't scanned."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
 variable "tags" {
   description = "A map of additional tags to add to the IAM role"
   type        = map(string)
