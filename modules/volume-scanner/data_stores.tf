@@ -29,7 +29,8 @@ locals {
   db_subnet_group_name = lower("${local.name_prefix}streamsec-scanner-db-tf-${local.region}")
   rds_arn_prefix       = "arn:${local.partition}:rds:${local.region}:${local.account_id}"
   # The scanner's copies: named stream-scan-<id> and tagged streamsec:scanner-copy = true.
-  db_copy_arns = ["${local.rds_arn_prefix}:db:stream-scan-*", "${local.rds_arn_prefix}:cluster:stream-scan-*"]
+  # The scanner's copy ids have this form, so no customer database can match by chance.
+  db_copy_arns = ["${local.rds_arn_prefix}:db:stream-scan-?????????-??????????*", "${local.rds_arn_prefix}:cluster:stream-scan-?????????-??????????*"]
 
   # Only when on, so a default install's task definitions stay as they are.
   data_stores_environment = [
@@ -319,13 +320,16 @@ resource "aws_iam_role_policy" "data_stores" {
           ) }
         }
       },
-      # A copy from this account's automated snapshots, named and tagged as the scanner's at create.
+      # A copy from this account's automated snapshots, named and tagged as the scanner's at create, with no other tag.
       {
-        Sid       = "RestoreCopies"
-        Effect    = "Allow"
-        Action    = ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CreateDBInstance", "rds:AddTagsToResource"]
-        Resource  = local.db_copy_arns
-        Condition = { StringEquals = { "aws:RequestTag/streamsec:scanner-copy" = "true" } }
+        Sid      = "RestoreCopies"
+        Effect   = "Allow"
+        Action   = ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CreateDBInstance", "rds:AddTagsToResource"]
+        Resource = local.db_copy_arns
+        Condition = {
+          StringEquals                = { "aws:RequestTag/streamsec:scanner-copy" = "true" }
+          "ForAllValues:StringEquals" = { "aws:TagKeys" = ["streamsec:scanner-copy", "streamsec:scanner-source"] }
+        }
       },
       {
         Sid    = "RestoreFromSources"

@@ -282,8 +282,8 @@ run "data_stores_on" {
       }) == jsonencode({
       DynamoDBRead = "arn:aws:dynamodb:us-east-1:111111111111:table/*"
       RestoreCopies = [
-        "arn:aws:rds:us-east-1:111111111111:db:stream-scan-*",
-        "arn:aws:rds:us-east-1:111111111111:cluster:stream-scan-*",
+        "arn:aws:rds:us-east-1:111111111111:db:stream-scan-?????????-??????????*",
+        "arn:aws:rds:us-east-1:111111111111:cluster:stream-scan-?????????-??????????*",
       ]
       RestoreFromSources = [
         "arn:aws:rds:us-east-1:111111111111:snapshot:rds:*",
@@ -294,8 +294,8 @@ run "data_stores_on" {
         "arn:aws:rds:us-east-1:111111111111:cluster-pg:*",
       ]
       ChangeOwnCopies = [
-        "arn:aws:rds:us-east-1:111111111111:db:stream-scan-*",
-        "arn:aws:rds:us-east-1:111111111111:cluster:stream-scan-*",
+        "arn:aws:rds:us-east-1:111111111111:db:stream-scan-?????????-??????????*",
+        "arn:aws:rds:us-east-1:111111111111:cluster:stream-scan-?????????-??????????*",
       ]
     })
     error_message = "Tables, snapshots and the copies' subnet group must be this account's and Region's, and copies only the scanner's names."
@@ -318,8 +318,11 @@ run "data_stores_on" {
       statement.Sid => statement.Condition
       if contains(["S3Read", "RestoreCopies", "ChangeOwnCopies"], statement.Sid)
       }) == jsonencode({
-      S3Read          = { StringEquals = { "s3:ResourceAccount" = "111111111111", "aws:RequestedRegion" = "us-east-1" } }
-      RestoreCopies   = { StringEquals = { "aws:RequestTag/streamsec:scanner-copy" = "true" } }
+      S3Read = { StringEquals = { "s3:ResourceAccount" = "111111111111", "aws:RequestedRegion" = "us-east-1" } }
+      RestoreCopies = {
+        StringEquals                = { "aws:RequestTag/streamsec:scanner-copy" = "true" }
+        "ForAllValues:StringEquals" = { "aws:TagKeys" = ["streamsec:scanner-copy", "streamsec:scanner-source"] }
+      }
       ChangeOwnCopies = { StringEquals = { "aws:ResourceTag/streamsec:scanner-copy" = "true" } }
     })
     error_message = "S3 reads stay in this account and Region; a copy must be tagged as the scanner's when made, and only such copies changed or deleted."
