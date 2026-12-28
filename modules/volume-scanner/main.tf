@@ -15,7 +15,7 @@ data "streamsec_aws_account" "this" {
 
 locals {
   # Reported to Stream by the install acknowledgement. Bump it with each release tag.
-  module_version = "1.16.1"
+  module_version = "1.17.0"
 
   region     = data.aws_region.current.region
   account_id = data.aws_caller_identity.current.account_id
@@ -70,6 +70,9 @@ locals {
 
   # Trimmed: a value pasted with trailing whitespace passes the precondition and ships verbatim.
   customer_id = var.customer_id == null ? "" : trimspace(var.customer_id)
+
+  # A pin swaps scanner_image's tag or digest; a registry port is followed by "/", so it stays.
+  scanner_image = var.scanner_version == "latest" ? var.scanner_image : "${replace(replace(var.scanner_image, "/@.*$/", ""), "/:[^/:]+$/", "")}:${var.scanner_version}"
 
   workload_kind_list = [for kind in split(",", var.workload_kinds) : trimspace(kind) if trimspace(kind) != ""]
   scan_workloads     = length(local.workload_kind_list) > 0
@@ -360,7 +363,7 @@ locals {
 
   scanner_container = {
     name      = "scanner"
-    image     = var.scanner_image
+    image     = local.scanner_image
     essential = true
     secrets = [
       {
@@ -419,7 +422,7 @@ resource "aws_ecs_task_definition" "worker" {
 
     # public.ecr.aws has no aws-cn presence, so fail at plan rather than at task start.
     precondition {
-      condition     = local.partition != "aws-cn" || !startswith(var.scanner_image, "public.ecr.aws/")
+      condition     = local.partition != "aws-cn" || !startswith(local.scanner_image, "public.ecr.aws/")
       error_message = "scanner_image points at public.ecr.aws, which the aws-cn partition cannot reach. Mirror the image into an ECR registry in your China account and set scanner_image to it."
     }
 
