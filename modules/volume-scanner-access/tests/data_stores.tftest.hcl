@@ -129,14 +129,19 @@ run "data_stores_on" {
         "arn:aws:rds:*:444455556666:cluster-snapshot:stream-scan-?????????-??????????",
       ]]
       ShareAndDeleteCopies = ["Allow", [
-        "rds:ModifyDBSnapshotAttribute", "rds:ModifyDBClusterSnapshotAttribute", "rds:DescribeDBSnapshotAttributes",
-        "rds:DescribeDBClusterSnapshotAttributes", "rds:DeleteDBSnapshot", "rds:DeleteDBClusterSnapshot",
+        "rds:ModifyDBSnapshotAttribute", "rds:ModifyDBClusterSnapshotAttribute", "rds:DeleteDBSnapshot", "rds:DeleteDBClusterSnapshot",
         ], [
         "arn:aws:rds:*:444455556666:snapshot:stream-scan-?????????-??????????",
         "arn:aws:rds:*:444455556666:cluster-snapshot:stream-scan-?????????-??????????",
       ]]
-      CopyKeyUse          = ["Allow", ["kms:Encrypt", "kms:Decrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*", "kms:DescribeKey"], "*"]
-      CopyKeyGrant        = ["Allow", "kms:CreateGrant", "*"]
+      CheckCopiesSharing = ["Allow", ["rds:DescribeDBSnapshotAttributes", "rds:DescribeDBClusterSnapshotAttributes"], [
+        "arn:aws:rds:*:444455556666:snapshot:stream-scan-?????????-??????????",
+        "arn:aws:rds:*:444455556666:cluster-snapshot:stream-scan-?????????-??????????",
+      ]]
+      CopyKeyUse = ["Allow", ["kms:Encrypt", "kms:Decrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*", "kms:DescribeKey"], [
+        "arn:aws:kms:*:444455556666:key/*", "arn:aws:kms:*:111122223333:key/*",
+      ]]
+      CopyKeyGrant        = ["Allow", "kms:CreateGrant", ["arn:aws:kms:*:444455556666:key/*", "arn:aws:kms:*:111122223333:key/*"]]
       DenyOptedOutObjects = ["Deny", "s3:GetObject", "arn:aws:s3:::*/*"]
       DenyOptedOutStores = ["Deny", [
         "s3:GetObject", "s3:ListBucket", "dynamodb:Scan",
@@ -150,7 +155,7 @@ run "data_stores_on" {
     condition = jsonencode({
       for statement in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement :
       statement.Sid => statement.Condition
-      if !contains(["DataStoresList", "DynamoDBRead", "CopyFromSources"], statement.Sid)
+      if !contains(["DataStoresList", "DynamoDBRead", "CopyFromSources", "CheckCopiesSharing"], statement.Sid)
       }) == jsonencode({
       S3Read            = { StringEquals = { "s3:ResourceAccount" = "444455556666" } }
       DecryptDataStores = { StringLike = { "kms:ViaService" = ["s3.*.amazonaws.com", "dynamodb.*.amazonaws.com"] } }
@@ -167,7 +172,7 @@ run "data_stores_on" {
       DenyOptedOutObjects = { StringEqualsIgnoreCase = { "s3:ExistingObjectTag/stream-data-scan" = "off" } }
       DenyOptedOutStores  = { StringEqualsIgnoreCase = { "aws:ResourceTag/stream-data-scan" = "off" } }
     })
-    error_message = "This account's buckets only, keys only through S3, DynamoDB and RDS, copies tagged as the scanner's with no other tag, only such copies shared or deleted, and the stream-data-scan = off opt-out."
+    error_message = "This account's buckets only, keys only through S3, DynamoDB and RDS, copies tagged as the scanner's with no other tag, only such copies shared or deleted, keys only of this account and the hub's, and the stream-data-scan = off opt-out."
   }
 
   # Spoke databases are copied only: the scanner's own snapshot copies are the only RDS resources it may change or delete.
@@ -236,7 +241,8 @@ run "rds_only_reads_no_buckets_or_tables" {
   assert {
     condition = alltrue([
       [for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Sid] == [
-        "DataStoresList", "CopyFromSources", "CopyToOwnCopies", "ShareAndDeleteCopies", "CopyKeyUse", "CopyKeyGrant", "DenyOptedOutStores",
+        "DataStoresList", "CopyFromSources", "CopyToOwnCopies", "ShareAndDeleteCopies", "CheckCopiesSharing", "CopyKeyUse", "CopyKeyGrant",
+        "DenyOptedOutStores",
       ],
       !strcontains(aws_iam_role_policy.data_stores[0].policy, "s3:"),
       !strcontains(aws_iam_role_policy.data_stores[0].policy, "dynamodb:"),

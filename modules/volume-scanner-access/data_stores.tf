@@ -18,6 +18,7 @@ locals {
     CopyFromSources      = local.scan_rds
     CopyToOwnCopies      = local.scan_rds
     ShareAndDeleteCopies = local.scan_rds
+    CheckCopiesSharing   = local.scan_rds
     CopyKeyUse           = local.scan_rds
     CopyKeyGrant         = local.scan_rds
   }
@@ -26,6 +27,8 @@ locals {
   snapshot_copy_arns = [
     for type in ["snapshot", "cluster-snapshot"] : "arn:${local.partition}:rds:*:${local.account_id}:${type}:stream-scan-?????????-??????????"
   ]
+  # This account's keys, for the source snapshots, and the hub account's, for its copy key.
+  copy_key_arns = [for account in [local.account_id, local.hub.hub_cloud_account_id] : "arn:${local.partition}:kms:*:${account}:key/*"]
 }
 
 # Data reads on their own role, which only the hub's data task role may assume, so the hub's
@@ -148,24 +151,31 @@ resource "aws_iam_role_policy" "data_stores" {
       {
         Sid    = "ShareAndDeleteCopies"
         Effect = "Allow"
-        Action = ["rds:ModifyDBSnapshotAttribute", "rds:ModifyDBClusterSnapshotAttribute", "rds:DescribeDBSnapshotAttributes",
-        "rds:DescribeDBClusterSnapshotAttributes", "rds:DeleteDBSnapshot", "rds:DeleteDBClusterSnapshot"]
+        Action = ["rds:ModifyDBSnapshotAttribute", "rds:ModifyDBClusterSnapshotAttribute", "rds:DeleteDBSnapshot",
+        "rds:DeleteDBClusterSnapshot"]
         Resource  = local.snapshot_copy_arns
         Condition = { StringEquals = { "aws:ResourceTag/streamsec:scanner-copy" = "true" } }
+      },
+      # Read only, by name alone, as the console's stack does: who a copy is shared with.
+      {
+        Sid      = "CheckCopiesSharing"
+        Effect   = "Allow"
+        Action   = ["rds:DescribeDBSnapshotAttributes", "rds:DescribeDBClusterSnapshotAttributes"]
+        Resource = local.snapshot_copy_arns
       },
       # The source snapshot's key and the hub's copy key, only through RDS.
       {
         Sid       = "CopyKeyUse"
         Effect    = "Allow"
         Action    = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*", "kms:DescribeKey"]
-        Resource  = "*"
+        Resource  = local.copy_key_arns
         Condition = { StringLike = { "kms:ViaService" = "rds.*.${local.endpoint_suffix}" } }
       },
       {
         Sid      = "CopyKeyGrant"
         Effect   = "Allow"
         Action   = "kms:CreateGrant"
-        Resource = "*"
+        Resource = local.copy_key_arns
         Condition = {
           StringLike = { "kms:ViaService" = "rds.*.${local.endpoint_suffix}" }
           Bool       = { "kms:GrantIsForAWSResource" = "true" }
