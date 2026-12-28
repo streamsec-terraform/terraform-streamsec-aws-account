@@ -1,45 +1,46 @@
 ################################################################################
-# Data stores (scan_data_stores): read only, databases through snapshot exports
+# Data stores (scan_data_stores): read only, databases through temporary copies
 ################################################################################
 
 locals {
-  # One export set per resource_prefix, so two scanners in an account and Region don't share
-  # one. Lowercase: bucket names take nothing else.
-  data_export_name = lower("${local.name_prefix}streamsec-data-export")
-
   # data_store_types: each type's grants and resources only when it is chosen.
   scan_s3       = var.scan_data_stores && contains(var.data_store_types, "s3")
   scan_dynamodb = var.scan_data_stores && contains(var.data_store_types, "dynamodb")
   scan_rds      = var.scan_data_stores && contains(var.data_store_types, "rds")
+  # Copies need a DB subnet group: the module's VPC makes one, your own VPC needs db_subnet_ids.
+  db_network = local.scan_rds && (var.create_scanner_vpc || length(var.db_subnet_ids) > 0)
   # The data policies' statements for some types only, by Sid; the rest serve every type.
   data_statement_on = {
-    ListBuckets              = local.scan_s3
-    BucketRegions            = local.scan_s3
-    S3Read                   = local.scan_s3
-    DenyOptedOutObjects      = local.scan_s3
-    ListTables               = local.scan_dynamodb
-    DynamoDBRead             = local.scan_dynamodb
-    DecryptDataStores        = local.scan_s3 || local.scan_dynamodb
-    ExportAutomatedSnapshots = local.scan_rds
-    PassExportRole           = local.scan_rds
-    ExportKeyGrant           = local.scan_rds
-    ExportKeyDescribe        = local.scan_rds
-    SourceKeyGrant           = local.scan_rds
-    SourceKeyDescribe        = local.scan_rds
-    ReadExports              = local.scan_rds
-    DecryptExports           = local.scan_rds
-    CleanUpExports           = local.scan_rds
+    ListBuckets         = local.scan_s3
+    BucketRegions       = local.scan_s3
+    S3Read              = local.scan_s3
+    DenyOptedOutObjects = local.scan_s3
+    ListTables          = local.scan_dynamodb
+    DynamoDBRead        = local.scan_dynamodb
+    DecryptDataStores   = local.scan_s3 || local.scan_dynamodb
+    RestoreCopies       = local.db_network
+    RestoreFromSources  = local.db_network
+    ChangeOwnCopies     = local.db_network
+    SourceKeyGrant      = local.scan_rds
+    SourceKeyDescribe   = local.scan_rds
   }
+
+  # Lower case: RDS stores subnet group names so, and IAM matches ARNs case-sensitively.
+  db_subnet_group_name = lower("${local.name_prefix}streamsec-scanner-db-${local.region}")
+  rds_arn_prefix       = "arn:${local.partition}:rds:${local.region}:${local.account_id}"
+  # The scanner's copies: named stream-scan-<id> and tagged streamsec:scanner-copy = true.
+  db_copy_arns = ["${local.rds_arn_prefix}:db:stream-scan-*", "${local.rds_arn_prefix}:cluster:stream-scan-*"]
 
   # Only when on, so a default install's task definitions stay as they are.
   data_stores_environment = [
     for pair in [
       { name = "COLLECTOR_SCAN_DATA_STORES", value = "true", on = var.scan_data_stores },
-      # The scanner finds the export role, bucket and key alias by this name.
-      { name = "COLLECTOR_DATA_EXPORT_NAME", value = local.data_export_name, on = local.scan_rds },
       # The orchestrator launches data children as this role.
       { name = "COLLECTOR_ECS_DATA_TASK_ROLE_ARN", value = one(aws_iam_role.data_task[*].arn), on = var.scan_data_stores },
       { name = "COLLECTOR_ECS_DATA_SECURITY_GROUP_ID", value = one(aws_security_group.data[*].id), on = var.scan_data_stores },
+      # Where database copies go. Unset without db_subnet_ids in your own VPC: the scanner reports it.
+      { name = "COLLECTOR_DB_SUBNET_GROUP", value = one(aws_db_subnet_group.copies[*].name), on = local.db_network },
+      { name = "COLLECTOR_DB_SECURITY_GROUP_ID", value = one(aws_security_group.copies[*].id), on = local.db_network },
     ] : { name = pair.name, value = pair.value } if pair.on
   ]
 
@@ -136,10 +137,10 @@ locals {
     DenyExcludedBuckets        = ["s3:ListBucket", "s3:GetBucket*", "s3:GetInventoryConfiguration"]
     DenyExcludedObjects        = ["s3:GetObject"]
     DenyExcludedTables         = ["dynamodb:Scan", "dynamodb:DescribeTable", "dynamodb:ListTagsOfResource"]
-    DenyExcludedSnapshots      = ["rds:StartExportTask"]
+    DenyExcludedSnapshots      = ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot"]
     DenyExcludedAccountBuckets = ["s3:ListBucket", "s3:GetBucket*", "s3:GetInventoryConfiguration", "s3:GetObject"]
-    DenyExcludedAccounts       = ["dynamodb:Scan", "dynamodb:DescribeTable", "rds:StartExportTask", "sts:AssumeRole"]
-    DenyExcludedArns           = ["s3:ListBucket", "s3:GetObject", "dynamodb:Scan", "rds:StartExportTask", "sts:AssumeRole"]
+    DenyExcludedAccounts       = ["dynamodb:Scan", "dynamodb:DescribeTable", "rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "sts:AssumeRole"]
+    DenyExcludedArns           = ["s3:ListBucket", "s3:GetObject", "dynamodb:Scan", "rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "sts:AssumeRole"]
   }
   # Five entries a policy: each makes at most five values, and 25 of up to 128 characters plus
   # their ARN fit a managed policy's 6,144.
@@ -171,18 +172,7 @@ locals {
   ]
 
   data_stores_network = local.scan_dynamodb && local.create_nat
-  # Database exports are read from S3 too.
-  check_s3_route = (local.scan_s3 || local.scan_rds) && local.byo_validate
-}
-
-module "data_export" {
-  source = "../data-export"
-  count  = local.scan_rds ? 1 : 0
-
-  name             = local.data_export_name
-  region           = local.region
-  reader_role_arns = aws_iam_role.data_task[*].arn
-  tags             = local.tags
+  check_s3_route      = local.scan_s3 && local.byo_validate
 }
 
 # The orchestrator's own role: the task role's scan policy plus fan-out and bucket listing, so
@@ -265,7 +255,7 @@ resource "aws_iam_role_policy" "data_plan" {
   })
 }
 
-# The spoke role's copy in ../volume-scanner-access must match, for every Region.
+# ../volume-scanner-access grants spokes the same reads, for every Region, but no database restore.
 resource "aws_iam_role_policy" "data_stores" {
   count = var.scan_data_stores ? 1 : 0
 
@@ -286,7 +276,7 @@ resource "aws_iam_role_policy" "data_stores" {
             "rds:DescribeDBClusters",
             "rds:DescribeDBSnapshots",
             "rds:DescribeDBClusterSnapshots",
-            "rds:DescribeExportTasks",
+            "rds:DescribeOrderableDBInstanceOptions",
             "rds:ListTagsForResource",
           ] : [],
         )
@@ -329,38 +319,36 @@ resource "aws_iam_role_policy" "data_stores" {
           ) }
         }
       },
-      # Automated snapshots only: their ids start with rds:.
+      # A copy from this account's automated snapshots, named and tagged as the scanner's at create.
       {
-        Sid    = "ExportAutomatedSnapshots"
+        Sid       = "RestoreCopies"
+        Effect    = "Allow"
+        Action    = ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CreateDBInstance", "rds:AddTagsToResource"]
+        Resource  = local.db_copy_arns
+        Condition = { StringEquals = { "aws:RequestTag/streamsec:scanner-copy" = "true" } }
+      },
+      {
+        Sid    = "RestoreFromSources"
         Effect = "Allow"
-        Action = "rds:StartExportTask"
+        Action = ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CreateDBInstance"]
         Resource = [
-          "arn:${local.partition}:rds:${local.region}:${local.account_id}:snapshot:rds:*",
-          "arn:${local.partition}:rds:${local.region}:${local.account_id}:cluster-snapshot:rds:*",
+          "${local.rds_arn_prefix}:snapshot:rds:*",
+          "${local.rds_arn_prefix}:cluster-snapshot:rds:*",
+          "${local.rds_arn_prefix}:subgrp:${local.db_subnet_group_name}",
+          "${local.rds_arn_prefix}:og:*",
+          "${local.rds_arn_prefix}:pg:*",
+          "${local.rds_arn_prefix}:cluster-pg:*",
         ]
       },
+      # A copy's master password, and its deletion after the read.
       {
-        Sid       = "PassExportRole"
+        Sid       = "ChangeOwnCopies"
         Effect    = "Allow"
-        Action    = "iam:PassRole"
-        Resource  = one(module.data_export[*].role_arn)
-        Condition = { StringEquals = { "iam:PassedToService" = "rds.amazonaws.com" } }
+        Action    = ["rds:ModifyDBInstance", "rds:ModifyDBCluster", "rds:DeleteDBInstance", "rds:DeleteDBCluster"]
+        Resource  = local.db_copy_arns
+        Condition = { StringEquals = { "aws:ResourceTag/streamsec:scanner-copy" = "true" } }
       },
-      # Only RDS may create the grant, never the scanner for itself.
-      {
-        Sid       = "ExportKeyGrant"
-        Effect    = "Allow"
-        Action    = "kms:CreateGrant"
-        Resource  = one(module.data_export[*].key_arn)
-        Condition = { Bool = { "kms:GrantIsForAWSResource" = "true" } }
-      },
-      {
-        Sid      = "ExportKeyDescribe"
-        Effect   = "Allow"
-        Action   = "kms:DescribeKey"
-        Resource = one(module.data_export[*].key_arn)
-      },
-      # A snapshot's own key: through RDS, for an AWS resource, this account's keys, the export's operations.
+      # A snapshot's own key: through RDS, for an AWS resource, this account's keys, RDS's operations.
       {
         Sid      = "SourceKeyGrant"
         Effect   = "Allow"
@@ -384,26 +372,6 @@ resource "aws_iam_role_policy" "data_stores" {
         Resource  = "arn:${local.partition}:kms:${local.region}:${local.account_id}:key/*"
         Condition = { StringEquals = { "kms:ViaService" = "rds.${local.region}.${local.kms_endpoint_suffix}" } }
       },
-      # Exports through their own statements, so rds alone needs no S3 grant.
-      {
-        Sid      = "ReadExports"
-        Effect   = "Allow"
-        Action   = ["s3:ListBucket", "s3:GetObject"]
-        Resource = concat(module.data_export[*].bucket_arn, formatlist("%s/*", module.data_export[*].bucket_arn))
-      },
-      {
-        Sid       = "DecryptExports"
-        Effect    = "Allow"
-        Action    = "kms:Decrypt"
-        Resource  = one(module.data_export[*].key_arn)
-        Condition = { StringEquals = { "kms:ViaService" = "s3.${local.region}.${local.kms_endpoint_suffix}" } }
-      },
-      {
-        Sid      = "CleanUpExports"
-        Effect   = "Allow"
-        Action   = "s3:DeleteObject"
-        Resource = one(formatlist("%s/*", module.data_export[*].bucket_arn))
-      },
       # The opt-out tag. A bucket's binds only with S3 ABAC on and a database's only once
       # copied to its snapshots, so the scanner also skips tagged stores itself.
       {
@@ -419,7 +387,7 @@ resource "aws_iam_role_policy" "data_stores" {
         Action = concat(
           local.scan_s3 ? ["s3:GetObject", "s3:ListBucket"] : [],
           local.scan_dynamodb ? ["dynamodb:Scan"] : [],
-          local.scan_rds ? ["rds:StartExportTask"] : [],
+          local.scan_rds ? ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot"] : [],
         )
         Resource  = "*"
         Condition = { StringEqualsIgnoreCase = { "aws:ResourceTag/stream-data-scan" = "off" } }
@@ -463,7 +431,8 @@ resource "aws_vpc_endpoint" "dynamodb" {
   tags = merge(local.tags, { Name = "${local.regional_name}-dynamodb-endpoint" })
 }
 
-# Data children reach S3, DynamoDB, RDS, STS, Stream, the image registry and logs over HTTPS only.
+# Data children reach S3, DynamoDB, RDS, STS, Stream, the image registry and logs over HTTPS,
+# and with rds their database copies.
 resource "aws_security_group" "data" {
   count = var.scan_data_stores ? 1 : 0
 
@@ -495,6 +464,129 @@ resource "aws_vpc_security_group_egress_rule" "data_dns" {
   from_port         = 53
   to_port           = 53
   cidr_ipv4         = "0.0.0.0/0"
+}
+
+################################################################################
+# Database copies (rds): a DB subnet group in two zones and a security group
+# that admits only data tasks
+################################################################################
+
+locals {
+  db_ports = { mysql = 3306, postgres = 5432 }
+
+  # Two blocks overlap when they share a network at the shorter prefix.
+  db_cidr_prefix   = min(tonumber(split("/", var.scanner_vpc_cidr)[1]), tonumber(split("/", var.scanner_db_cidr)[1]))
+  db_cidr_overlaps = cidrhost("${split("/", var.scanner_vpc_cidr)[0]}/${local.db_cidr_prefix}", 0) == cidrhost("${split("/", var.scanner_db_cidr)[0]}/${local.db_cidr_prefix}", 0)
+  db_azs           = slice(local.available_azs, 0, min(2, length(local.available_azs)))
+
+  # Keyed by index, as byo_subnets, so the keys are known at plan.
+  db_subnet_ids     = [for id in var.db_subnet_ids : trimspace(id)]
+  db_subnet_lookups = local.db_network && local.byo_validate ? { for index, id in local.db_subnet_ids : tostring(index) => id } : {}
+  db_subnet_azs     = distinct([for subnet in data.aws_subnet.db : subnet.availability_zone])
+  db_wrong_vpc_subnets = [
+    for subnet in data.aws_subnet.db : subnet.id if local.byo_vpc_id != "" && subnet.vpc_id != local.byo_vpc_id
+  ]
+}
+
+# The module's VPC is single-zone and its CIDR fully used, so the copies' subnets get a block of their own.
+resource "aws_vpc_ipv4_cidr_block_association" "db" {
+  count = local.db_network && var.create_scanner_vpc ? 1 : 0
+
+  vpc_id     = aws_vpc.this[0].id
+  cidr_block = var.scanner_db_cidr
+
+  lifecycle {
+    # A precondition, not a validation: cross-variable validation needs Terraform 1.9.
+    precondition {
+      condition     = !local.db_cidr_overlaps
+      error_message = "scanner_db_cidr ${var.scanner_db_cidr} overlaps scanner_vpc_cidr ${var.scanner_vpc_cidr}. Pick a block outside it."
+    }
+  }
+}
+
+# No route table association: the VPC's main table has only local routes, all a copy needs.
+resource "aws_subnet" "db" {
+  count = length(aws_vpc_ipv4_cidr_block_association.db) * 2
+
+  vpc_id                  = aws_vpc_ipv4_cidr_block_association.db[0].vpc_id
+  cidr_block              = cidrsubnet(var.scanner_db_cidr, 1, count.index)
+  availability_zone       = element(local.db_azs, count.index)
+  map_public_ip_on_launch = false
+
+  tags = merge(local.tags, { Name = "${local.name}-db-subnet-${count.index + 1}" })
+
+  lifecycle {
+    precondition {
+      condition     = length(local.db_azs) == 2
+      error_message = "Database copies need subnets in two availability zones, and ${local.region} offers ${length(local.db_azs)}. Leave rds out of data_store_types in this region."
+    }
+  }
+}
+
+data "aws_subnet" "db" {
+  for_each = local.db_subnet_lookups
+
+  id = each.value
+}
+
+resource "aws_db_subnet_group" "copies" {
+  count = local.db_network ? 1 : 0
+
+  name        = local.db_subnet_group_name
+  description = "Stream Security scanner database copies"
+  subnet_ids  = var.create_scanner_vpc ? aws_subnet.db[*].id : local.db_subnet_ids
+
+  tags = merge(local.tags, { Name = local.db_subnet_group_name })
+
+  lifecycle {
+    precondition {
+      condition     = !var.create_scanner_vpc || length(var.db_subnet_ids) == 0
+      error_message = "db_subnet_ids were supplied while create_scanner_vpc is true, so they would be ignored: the module makes the copies' subnets in its own VPC. Drop db_subnet_ids, or set create_scanner_vpc = false."
+    }
+
+    precondition {
+      condition     = !local.byo_validate || length(local.db_subnet_azs) >= 2
+      error_message = "db_subnet_ids are all in ${join(", ", local.db_subnet_azs)}. RDS needs a DB subnet group in at least two availability zones."
+    }
+
+    precondition {
+      condition     = length(local.db_wrong_vpc_subnets) == 0
+      error_message = "db_subnet_ids ${join(", ", local.db_wrong_vpc_subnets)} are not in VPC ${local.byo_vpc_id}. Pick subnets from vpc_id: the copies must be reachable from the data tasks."
+    }
+  }
+}
+
+# Egress none: Terraform removes the default rule, and a copy needs no outbound traffic.
+resource "aws_security_group" "copies" {
+  count = local.db_network ? 1 : 0
+
+  name        = "${local.name_prefix}streamsec-scanner-db-copy-${local.region}"
+  description = "Stream Security scanner database copies - from data tasks only"
+  vpc_id      = local.scanner_vpc_id
+
+  tags = merge(local.tags, { Name = "${local.name_prefix}streamsec-scanner-db-copy-${local.region}" })
+}
+
+resource "aws_vpc_security_group_ingress_rule" "copies" {
+  for_each = local.db_network ? local.db_ports : {}
+
+  security_group_id            = aws_security_group.copies[0].id
+  description                  = "${each.key} from the scanner data tasks"
+  ip_protocol                  = "tcp"
+  from_port                    = each.value
+  to_port                      = each.value
+  referenced_security_group_id = aws_security_group.data[0].id
+}
+
+resource "aws_vpc_security_group_egress_rule" "data_copies" {
+  for_each = local.db_network ? local.db_ports : {}
+
+  security_group_id            = aws_security_group.data[0].id
+  description                  = "${each.key} to the scanner database copies"
+  ip_protocol                  = "tcp"
+  from_port                    = each.value
+  to_port                      = each.value
+  referenced_security_group_id = aws_security_group.copies[0].id
 }
 
 # In your own subnets, sampled S3 data without an S3 gateway route may be billed per GB

@@ -1,7 +1,7 @@
 # NOTE: `terraform test` on this file needs Terraform >= 1.7 (mock_provider),
 # stricter than the module's own required_version. Plan/apply is unaffected.
 
-# Mocks as in network.tftest.hcl (whose notes apply), plus the export set's ARNs.
+# Mocks as in network.tftest.hcl (whose notes apply).
 mock_provider "aws" {
   mock_resource "aws_iam_role" {
     defaults = { arn = "arn:aws:iam::111111111111:role/mock-scanner-role" }
@@ -13,15 +13,6 @@ mock_provider "aws" {
   }
   mock_resource "aws_ecs_task_definition" {
     defaults = { arn = "arn:aws:ecs:us-east-1:111111111111:task-definition/streamsec-ebs-scanner-tf:1" }
-  }
-  mock_resource "aws_kms_key" {
-    defaults = {
-      arn    = "arn:aws:kms:us-east-1:111111111111:key/export"
-      key_id = "export"
-    }
-  }
-  mock_resource "aws_s3_bucket" {
-    defaults = { arn = "arn:aws:s3:::streamsec-data-export-111111111111-us-east-1" }
   }
   mock_data "aws_prefix_list" {
     defaults = { id = "pl-s3" }
@@ -127,13 +118,16 @@ run "data_stores_are_off_by_default" {
 
   assert {
     condition = alltrue([
-      length(module.data_export) == 0,
       length(aws_iam_role_policy.data_stores) == 0,
       length(aws_iam_role.data_task) == 0,
       length(aws_iam_role.orchestrator) == 0,
       length(aws_iam_role_policy.data_plan) == 0,
       length(aws_vpc_endpoint.dynamodb) == 0,
       length(aws_security_group.data) == 0,
+      length(aws_vpc_ipv4_cidr_block_association.db) == 0,
+      length(aws_subnet.db) == 0,
+      length(aws_db_subnet_group.copies) == 0,
+      length(aws_security_group.copies) == 0,
     ])
     error_message = "With scan_data_stores unset, nothing of the data-store scan may be created."
   }
@@ -148,7 +142,7 @@ run "data_stores_are_off_by_default" {
       for definition in [aws_ecs_task_definition.this, aws_ecs_task_definition.worker] :
       length(setintersection(
         [for e in jsondecode(definition.container_definitions)[0].environment : e.name],
-        ["COLLECTOR_SCAN_DATA_STORES", "COLLECTOR_ECS_DATA_TASK_ROLE_ARN", "COLLECTOR_DATA_EXPORT_NAME", "COLLECTOR_ECS_DATA_SECURITY_GROUP_ID"],
+        ["COLLECTOR_SCAN_DATA_STORES", "COLLECTOR_ECS_DATA_TASK_ROLE_ARN", "COLLECTOR_ECS_DATA_SECURITY_GROUP_ID", "COLLECTOR_DB_SUBNET_GROUP", "COLLECTOR_DB_SECURITY_GROUP_ID"],
       )) == 0
     ])
     error_message = "A default install's task definitions must not change."
@@ -258,25 +252,24 @@ run "data_stores_on" {
       }) == jsonencode({
       DataStoresList = ["Allow", [
         "s3:ListAllMyBuckets", "dynamodb:ListTables", "rds:DescribeDBInstances", "rds:DescribeDBClusters",
-        "rds:DescribeDBSnapshots", "rds:DescribeDBClusterSnapshots", "rds:DescribeExportTasks", "rds:ListTagsForResource",
+        "rds:DescribeDBSnapshots", "rds:DescribeDBClusterSnapshots", "rds:DescribeOrderableDBInstanceOptions", "rds:ListTagsForResource",
       ]]
       S3Read = ["Allow", [
         "s3:GetBucketLocation", "s3:GetBucketRequestPayment", "s3:GetBucketTagging",
         "s3:GetInventoryConfiguration", "s3:ListBucket", "s3:GetObject",
       ]]
-      DynamoDBRead             = ["Allow", ["dynamodb:DescribeTable", "dynamodb:ListTagsOfResource", "dynamodb:Scan"]]
-      DecryptDataStores        = ["Allow", "kms:Decrypt"]
-      ExportAutomatedSnapshots = ["Allow", "rds:StartExportTask"]
-      PassExportRole           = ["Allow", "iam:PassRole"]
-      ExportKeyGrant           = ["Allow", "kms:CreateGrant"]
-      ExportKeyDescribe        = ["Allow", "kms:DescribeKey"]
-      SourceKeyGrant           = ["Allow", "kms:CreateGrant"]
-      SourceKeyDescribe        = ["Allow", "kms:DescribeKey"]
-      ReadExports              = ["Allow", ["s3:ListBucket", "s3:GetObject"]]
-      DecryptExports           = ["Allow", "kms:Decrypt"]
-      CleanUpExports           = ["Allow", "s3:DeleteObject"]
-      DenyOptedOutObjects      = ["Deny", "s3:GetObject"]
-      DenyOptedOutStores       = ["Deny", ["s3:GetObject", "s3:ListBucket", "dynamodb:Scan", "rds:StartExportTask"]]
+      DynamoDBRead        = ["Allow", ["dynamodb:DescribeTable", "dynamodb:ListTagsOfResource", "dynamodb:Scan"]]
+      DecryptDataStores   = ["Allow", "kms:Decrypt"]
+      RestoreCopies       = ["Allow", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CreateDBInstance", "rds:AddTagsToResource"]]
+      RestoreFromSources  = ["Allow", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CreateDBInstance"]]
+      ChangeOwnCopies     = ["Allow", ["rds:ModifyDBInstance", "rds:ModifyDBCluster", "rds:DeleteDBInstance", "rds:DeleteDBCluster"]]
+      SourceKeyGrant      = ["Allow", "kms:CreateGrant"]
+      SourceKeyDescribe   = ["Allow", "kms:DescribeKey"]
+      DenyOptedOutObjects = ["Deny", "s3:GetObject"]
+      DenyOptedOutStores = ["Deny", [
+        "s3:GetObject", "s3:ListBucket", "dynamodb:Scan",
+        "rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot",
+      ]]
     })
     error_message = "The data policy's statements changed."
   }
@@ -285,20 +278,27 @@ run "data_stores_on" {
     condition = jsonencode({
       for statement in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement :
       statement.Sid => statement.Resource
-      if contains(["DynamoDBRead", "ExportAutomatedSnapshots", "PassExportRole", "ExportKeyGrant", "ReadExports", "DecryptExports", "CleanUpExports"], statement.Sid)
+      if contains(["DynamoDBRead", "RestoreCopies", "RestoreFromSources", "ChangeOwnCopies"], statement.Sid)
       }) == jsonencode({
       DynamoDBRead = "arn:aws:dynamodb:us-east-1:111111111111:table/*"
-      ExportAutomatedSnapshots = [
+      RestoreCopies = [
+        "arn:aws:rds:us-east-1:111111111111:db:stream-scan-*",
+        "arn:aws:rds:us-east-1:111111111111:cluster:stream-scan-*",
+      ]
+      RestoreFromSources = [
         "arn:aws:rds:us-east-1:111111111111:snapshot:rds:*",
         "arn:aws:rds:us-east-1:111111111111:cluster-snapshot:rds:*",
+        "arn:aws:rds:us-east-1:111111111111:subgrp:streamsec-scanner-db-us-east-1",
+        "arn:aws:rds:us-east-1:111111111111:og:*",
+        "arn:aws:rds:us-east-1:111111111111:pg:*",
+        "arn:aws:rds:us-east-1:111111111111:cluster-pg:*",
       ]
-      PassExportRole = module.data_export[0].role_arn
-      ExportKeyGrant = module.data_export[0].key_arn
-      ReadExports    = [module.data_export[0].bucket_arn, "${module.data_export[0].bucket_arn}/*"]
-      DecryptExports = module.data_export[0].key_arn
-      CleanUpExports = "${module.data_export[0].bucket_arn}/*"
+      ChangeOwnCopies = [
+        "arn:aws:rds:us-east-1:111111111111:db:stream-scan-*",
+        "arn:aws:rds:us-east-1:111111111111:cluster:stream-scan-*",
+      ]
     })
-    error_message = "Tables, snapshots and the export set must be this account's and Region's."
+    error_message = "Tables, snapshots and the copies' subnet group must be this account's and Region's, and copies only the scanner's names."
   }
 
   assert {
@@ -316,25 +316,77 @@ run "data_stores_on" {
     condition = jsonencode({
       for statement in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement :
       statement.Sid => statement.Condition
-      if contains(["S3Read", "PassExportRole", "ExportKeyGrant", "DecryptExports"], statement.Sid)
+      if contains(["S3Read", "RestoreCopies", "ChangeOwnCopies"], statement.Sid)
       }) == jsonencode({
-      S3Read         = { StringEquals = { "s3:ResourceAccount" = "111111111111", "aws:RequestedRegion" = "us-east-1" } }
-      PassExportRole = { StringEquals = { "iam:PassedToService" = "rds.amazonaws.com" } }
-      ExportKeyGrant = { Bool = { "kms:GrantIsForAWSResource" = "true" } }
-      DecryptExports = { StringEquals = { "kms:ViaService" = "s3.us-east-1.amazonaws.com" } }
+      S3Read          = { StringEquals = { "s3:ResourceAccount" = "111111111111", "aws:RequestedRegion" = "us-east-1" } }
+      RestoreCopies   = { StringEquals = { "aws:RequestTag/streamsec:scanner-copy" = "true" } }
+      ChangeOwnCopies = { StringEquals = { "aws:ResourceTag/streamsec:scanner-copy" = "true" } }
     })
-    error_message = "S3 reads stay in this account and Region, only RDS gets the export role and a grant on its key, and exports are decrypted only through S3."
+    error_message = "S3 reads stay in this account and Region; a copy must be tagged as the scanner's when made, and only such copies changed or deleted."
+  }
+
+  # IAM counts the policies with the partition and Region resolved: aws-us-gov is 7 characters
+  # longer, the longest Region 5 more than us-east-1, and a resource_prefix up to 9 more.
+  assert {
+    condition = (
+      length(aws_iam_role_policy.data_stores[0].policy) + length(aws_iam_role_policy.data_task_spokes[0].policy)
+      + 12 * length(regexall("arn:aws:", "${aws_iam_role_policy.data_stores[0].policy}${aws_iam_role_policy.data_task_spokes[0].policy}")) + 9
+    ) <= 10240
+    error_message = "The data task role's inline policies must fit IAM's 10,240 characters in any partition and Region."
   }
 
   assert {
     condition = alltrue([
-      module.data_export[0].bucket_name == "streamsec-data-export-111111111111-us-east-1",
-      alltrue([
-        for definition in [aws_ecs_task_definition.this, aws_ecs_task_definition.worker] :
-        contains([for e in jsondecode(definition.container_definitions)[0].environment : "${e.name}=${e.value}"], "COLLECTOR_DATA_EXPORT_NAME=streamsec-data-export")
-      ]),
+      for definition in [aws_ecs_task_definition.this, aws_ecs_task_definition.worker] :
+      length(setintersection(
+        [for e in jsondecode(definition.container_definitions)[0].environment : "${e.name}=${e.value}"],
+        [
+          "COLLECTOR_DB_SUBNET_GROUP=streamsec-scanner-db-us-east-1",
+          "COLLECTOR_DB_SECURITY_GROUP_ID=${aws_security_group.copies[0].id}",
+        ],
+      )) == 2
     ])
-    error_message = "With no resource_prefix the export set keeps its default name, and the scanner is told it."
+    error_message = "Both task definitions must name the copies' subnet group and security group."
+  }
+
+  # The module's VPC gets a second block with one private subnet in each of two zones.
+  assert {
+    condition = alltrue([
+      aws_vpc_ipv4_cidr_block_association.db[0].vpc_id == aws_vpc.this[0].id,
+      aws_vpc_ipv4_cidr_block_association.db[0].cidr_block == "10.255.1.0/27",
+      [for s in aws_subnet.db : s.cidr_block] == ["10.255.1.0/28", "10.255.1.16/28"],
+      [for s in aws_subnet.db : s.availability_zone] == ["us-east-1a", "us-east-1b"],
+      alltrue([for s in aws_subnet.db : s.vpc_id == aws_vpc.this[0].id && !s.map_public_ip_on_launch]),
+      aws_db_subnet_group.copies[0].name == "streamsec-scanner-db-us-east-1",
+      aws_db_subnet_group.copies[0].subnet_ids == toset(aws_subnet.db[*].id),
+      aws_vpc.this[0].cidr_block == "10.255.0.0/24",
+    ])
+    error_message = "Copies get a DB subnet group over two private subnets in a second CIDR, in two zones, leaving the VPC's own block as it was."
+  }
+
+  # No association: the copies' subnets use the main route table, which has no internet route.
+  assert {
+    condition = alltrue([
+      aws_route_table_association.private[0].subnet_id == aws_subnet.private[0].id,
+      aws_route_table_association.public[0].subnet_id == aws_subnet.public[0].id,
+    ])
+    error_message = "The scanner's own route table associations must be unchanged."
+  }
+
+  assert {
+    condition = alltrue([
+      aws_security_group.copies[0].name == "streamsec-scanner-db-copy-us-east-1",
+      aws_security_group.copies[0].vpc_id == aws_vpc.this[0].id,
+      jsonencode({ for k, r in aws_vpc_security_group_ingress_rule.copies : k => [r.security_group_id, r.ip_protocol, r.from_port, r.to_port, r.referenced_security_group_id, r.cidr_ipv4] }) == jsonencode({
+        mysql    = [aws_security_group.copies[0].id, "tcp", 3306, 3306, aws_security_group.data[0].id, null]
+        postgres = [aws_security_group.copies[0].id, "tcp", 5432, 5432, aws_security_group.data[0].id, null]
+      }),
+      jsonencode({ for k, r in aws_vpc_security_group_egress_rule.data_copies : k => [r.security_group_id, r.ip_protocol, r.from_port, r.to_port, r.referenced_security_group_id, r.cidr_ipv4] }) == jsonencode({
+        mysql    = [aws_security_group.data[0].id, "tcp", 3306, 3306, aws_security_group.copies[0].id, null]
+        postgres = [aws_security_group.data[0].id, "tcp", 5432, 5432, aws_security_group.copies[0].id, null]
+      }),
+    ])
+    error_message = "Copies admit only the data tasks' group on 3306 and 5432, and data tasks reach only the copies' group on those ports."
   }
 
   assert {
@@ -365,7 +417,7 @@ run "data_stores_on" {
         )
       ],
     ))
-    error_message = "Data children get their own group with only HTTPS out, and both task definitions must name it."
+    error_message = "Data children get their own group with HTTPS out, and both task definitions must name it."
   }
 }
 
@@ -400,6 +452,17 @@ run "data_exclusions_are_denied_to_the_data_task_role" {
       for s in jsondecode(aws_iam_policy.data_exclusions[0].policy).Statement : s.Condition if s.Sid == "DenyExcludedAccountBuckets"
     ] == [{ StringEquals = { "s3:ResourceAccount" = ["123456789012"] } }]
     error_message = "An excluded account's buckets must be denied by the bucket's account."
+  }
+
+  assert {
+    condition = jsonencode({
+      for s in jsondecode(aws_iam_policy.data_exclusions[0].policy).Statement : s.Sid => s.Action
+      if contains(["DenyExcludedSnapshots", "DenyExcludedAccounts"], s.Sid)
+      }) == jsonencode({
+      DenyExcludedAccounts  = ["dynamodb:Scan", "dynamodb:DescribeTable", "rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "sts:AssumeRole"]
+      DenyExcludedSnapshots = ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot"]
+    })
+    error_message = "An excluded database's snapshots, and an excluded account's, must not be restored."
   }
 }
 
@@ -458,6 +521,12 @@ run "public_ip_layout_adds_no_dynamodb_endpoint" {
   assert {
     condition     = length(aws_security_group.data) == 1 && length(aws_vpc_security_group_egress_rule.data_dns) == 0
     error_message = "The public-IP layout's data children get the HTTPS-only group, with no DNS rule in the module's VPC."
+  }
+
+  # Copies need no NAT, so the public-IP layout gets them too.
+  assert {
+    condition     = length(aws_subnet.db) == 2 && length(aws_db_subnet_group.copies) == 1 && length(aws_security_group.copies) == 1
+    error_message = "The public-IP layout must still give database copies their subnet group and security group."
   }
 }
 
@@ -524,28 +593,8 @@ run "own_subnets_without_an_s3_gateway_route_are_reported_not_refused" {
   }
 }
 
-# Two scanners in one account and Region each get their own export set.
-run "export_set_follows_resource_prefix" {
-  command = plan
-
-  variables {
-    scan_data_stores = true
-    resource_prefix  = "teama"
-  }
-
-  assert {
-    condition = alltrue([
-      module.data_export[0].bucket_name == "teama-streamsec-data-export-111111111111-us-east-1",
-      alltrue([
-        for definition in [aws_ecs_task_definition.this, aws_ecs_task_definition.worker] :
-        contains([for e in jsondecode(definition.container_definitions)[0].environment : "${e.name}=${e.value}"], "COLLECTOR_DATA_EXPORT_NAME=teama-streamsec-data-export")
-      ]),
-    ])
-    error_message = "The export set must be named after resource_prefix, and the scanner told that name."
-  }
-}
-
-run "longest_prefix_and_region_still_fit_a_bucket_name" {
+# Two scanners in one account and Region each get their own subnet group and security group.
+run "copies_network_follows_resource_prefix" {
   command = plan
 
   variables {
@@ -560,17 +609,19 @@ run "longest_prefix_and_region_still_fit_a_bucket_name" {
 
   assert {
     condition = alltrue([
-      module.data_export[0].bucket_name == "teamb1234-streamsec-data-export-111111111111-ap-southeast-1",
-      length(module.data_export[0].bucket_name) <= 63,
-      contains([for e in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].environment : "${e.name}=${e.value}"], "COLLECTOR_DATA_EXPORT_NAME=teamb1234-streamsec-data-export"),
-      can(regex("^([a-z0-9-]{1,9}-)?streamsec-data-export$", local.data_export_name)),
+      aws_db_subnet_group.copies[0].name == "teamb1234-streamsec-scanner-db-ap-southeast-1",
+      aws_security_group.copies[0].name == "TeamB1234-streamsec-scanner-db-copy-ap-southeast-1",
+      contains(
+        flatten([for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Resource if s.Sid == "RestoreFromSources"]),
+        "arn:aws:rds:ap-southeast-1:111111111111:subgrp:teamb1234-streamsec-scanner-db-ap-southeast-1",
+      ),
     ])
-    error_message = "A 9-character prefix in a longest commercial Region must give a lowercase name the scanner accepts and a bucket name within S3's 63 characters."
+    error_message = "The subnet group, in the lower case RDS keeps, and the copies' security group must carry resource_prefix and the Region, and the policy must name that subnet group."
   }
 }
 
 # data_store_types: only the chosen types' grants and resources.
-run "without_rds_no_export_set_and_no_database_grants" {
+run "without_rds_no_copies_network_and_no_database_grants" {
   command = plan
 
   variables {
@@ -593,17 +644,20 @@ run "without_rds_no_export_set_and_no_database_grants" {
       DenyOptedOutObjects = ["Deny", "s3:GetObject"]
       DenyOptedOutStores  = ["Deny", ["s3:GetObject", "s3:ListBucket", "dynamodb:Scan"]]
     })
-    error_message = "Without rds, the data policy may grant nothing for databases or their exports."
+    error_message = "Without rds, the data policy may grant nothing for databases."
   }
 
   assert {
     condition = alltrue([
-      length(module.data_export) == 0,
+      length(aws_vpc_ipv4_cidr_block_association.db) == 0,
+      length(aws_subnet.db) == 0,
+      length(aws_db_subnet_group.copies) == 0,
+      length(aws_security_group.copies) == 0,
+      length(aws_vpc_security_group_egress_rule.data_copies) == 0,
       length(aws_vpc_endpoint.dynamodb) == 1,
       streamsec_aws_volume_scanner_ack.this.data_store_types == toset(["s3", "dynamodb"]),
-      !contains([for e in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].environment : e.name], "COLLECTOR_DATA_EXPORT_NAME"),
     ])
-    error_message = "Without rds, no export set is created or named to the scanner, and Stream Security is told the chosen types."
+    error_message = "Without rds, no network for database copies is created, and Stream Security is told the chosen types."
   }
 }
 
@@ -635,6 +689,20 @@ run "s3_only_reads_no_tables" {
     ])
     error_message = "With s3 alone, the orchestrator may not list tables and no DynamoDB endpoint is added."
   }
+
+  # An install that reads no databases keeps its VPC as it was.
+  assert {
+    condition = alltrue([
+      length(aws_vpc_ipv4_cidr_block_association.db) == 0,
+      length(aws_subnet.db) == 0,
+      length(aws_db_subnet_group.copies) == 0,
+      length(aws_security_group.copies) == 0,
+      length(aws_vpc_security_group_ingress_rule.copies) == 0,
+      length(aws_vpc_security_group_egress_rule.data_copies) == 0,
+      length(aws_vpc_security_group_egress_rule.data_https) == 1,
+    ])
+    error_message = "With s3 alone, no network for database copies may be created."
+  }
 }
 
 run "dynamodb_only_reads_no_buckets" {
@@ -651,15 +719,15 @@ run "dynamodb_only_reads_no_buckets" {
       [for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Sid] == ["DataStoresList", "DynamoDBRead", "DecryptDataStores", "DenyOptedOutStores"],
       jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement[2].Condition.StringEquals["kms:ViaService"] == ["dynamodb.us-east-1.amazonaws.com"],
       length(aws_vpc_endpoint.dynamodb) == 1,
-      length(module.data_export) == 0,
+      length(aws_db_subnet_group.copies) == 0,
     ])
     error_message = "With dynamodb alone, only tables are listed, read and decrypted, through the DynamoDB endpoint."
   }
 }
 
-# Database exports are read from S3, so their route is checked too.
-run "rds_only_in_own_subnets_checks_the_s3_route" {
-  command = plan
+# Without db_subnet_ids there is nowhere to put a copy: databases are listed, not restored.
+run "rds_in_own_vpc_without_db_subnets_lists_databases_only" {
+  command = apply
 
   variables {
     scan_data_stores   = true
@@ -670,12 +738,196 @@ run "rds_only_in_own_subnets_checks_the_s3_route" {
   }
 
   assert {
-    condition     = output.data_stores_s3_route == "Every subnet reaches S3 through a gateway endpoint."
-    error_message = "With rds alone, the subnets' S3 route must still be checked."
+    condition = alltrue([
+      length(aws_vpc_ipv4_cidr_block_association.db) == 0,
+      length(aws_subnet.db) == 0,
+      length(aws_db_subnet_group.copies) == 0,
+      length(aws_security_group.copies) == 0,
+      length(aws_vpc_security_group_egress_rule.data_copies) == 0,
+      length(data.aws_subnet.db) == 0,
+    ])
+    error_message = "Without db_subnet_ids, no network for database copies may be created."
+  }
+
+  assert {
+    condition = alltrue([
+      [for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Sid] == ["DataStoresList", "SourceKeyGrant", "SourceKeyDescribe", "DenyOptedOutStores"],
+      !anytrue([
+        for e in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].environment : startswith(e.name, "COLLECTOR_DB_")
+      ]),
+    ])
+    error_message = "Without db_subnet_ids, the data task role may not restore, and the scanner is told no subnet group."
+  }
+
+  assert {
+    condition     = output.data_stores_s3_route == null
+    error_message = "With rds alone nothing is read from S3, so the S3 route is not checked."
   }
 }
 
-# apply: the export set's ARNs, which the policy names, are known only then.
+# Your own VPC: the copies go in db_subnet_ids, which must span two zones of vpc_id.
+run "own_vpc_db_subnets_make_the_copies_subnet_group" {
+  command = apply
+
+  variables {
+    scan_data_stores   = true
+    data_store_types   = ["rds"]
+    create_scanner_vpc = false
+    vpc_id             = "vpc-scanner"
+    subnet_ids         = ["subnet-private-a"]
+    db_subnet_ids      = ["subnet-db-a", " subnet-db-b "]
+  }
+
+  override_data {
+    target = data.aws_subnet.db["1"]
+    values = { id = "subnet-db-b", vpc_id = "vpc-scanner", availability_zone = "us-east-1b" }
+  }
+
+  assert {
+    condition = alltrue([
+      aws_db_subnet_group.copies[0].subnet_ids == toset(["subnet-db-a", "subnet-db-b"]),
+      aws_security_group.copies[0].vpc_id == "vpc-scanner",
+      length(aws_vpc_ipv4_cidr_block_association.db) == 0,
+      length(aws_subnet.db) == 0,
+      keys(data.aws_subnet.db) == ["0", "1"],
+      contains(
+        [for e in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].environment : "${e.name}=${e.value}"],
+        "COLLECTOR_DB_SUBNET_GROUP=streamsec-scanner-db-us-east-1",
+      ),
+      contains([for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Sid], "RestoreCopies"),
+    ])
+    error_message = "In your own VPC the copies' subnet group takes db_subnet_ids, trimmed, and the module adds no subnets or CIDR."
+  }
+}
+
+run "own_vpc_db_subnets_in_one_zone_are_refused" {
+  command = plan
+
+  variables {
+    scan_data_stores   = true
+    create_scanner_vpc = false
+    vpc_id             = "vpc-scanner"
+    subnet_ids         = ["subnet-private-a"]
+    db_subnet_ids      = ["subnet-db-a", "subnet-db-b"]
+  }
+
+  expect_failures = [aws_db_subnet_group.copies]
+}
+
+run "own_vpc_db_subnets_in_another_vpc_are_refused" {
+  command = plan
+
+  variables {
+    scan_data_stores   = true
+    create_scanner_vpc = false
+    vpc_id             = "vpc-scanner"
+    subnet_ids         = ["subnet-private-a"]
+    db_subnet_ids      = ["subnet-db-a", "subnet-db-b"]
+  }
+
+  override_data {
+    target = data.aws_subnet.db["1"]
+    values = { id = "subnet-db-b", vpc_id = "vpc-other", availability_zone = "us-east-1b" }
+  }
+
+  expect_failures = [aws_db_subnet_group.copies]
+}
+
+# validate_subnet_egress = false: no lookups, so subnets made in the same apply still plan.
+run "own_vpc_db_subnets_without_validation_are_not_looked_up" {
+  command = plan
+
+  variables {
+    scan_data_stores       = true
+    create_scanner_vpc     = false
+    validate_subnet_egress = false
+    vpc_id                 = "vpc-scanner"
+    subnet_ids             = ["subnet-private-a"]
+    db_subnet_ids          = ["subnet-db-a", "subnet-db-b"]
+  }
+
+  assert {
+    condition     = length(data.aws_subnet.db) == 0 && aws_db_subnet_group.copies[0].subnet_ids == toset(["subnet-db-a", "subnet-db-b"])
+    error_message = "With validation off, db_subnet_ids go to the subnet group unchecked."
+  }
+}
+
+run "one_db_subnet_is_refused" {
+  command = plan
+
+  variables {
+    scan_data_stores   = true
+    create_scanner_vpc = false
+    vpc_id             = "vpc-scanner"
+    subnet_ids         = ["subnet-private-a"]
+    db_subnet_ids      = ["subnet-db-a"]
+  }
+
+  expect_failures = [var.db_subnet_ids]
+}
+
+run "db_subnet_ids_with_the_modules_vpc_are_refused" {
+  command = plan
+
+  variables {
+    scan_data_stores = true
+    db_subnet_ids    = ["subnet-db-a", "subnet-db-b"]
+  }
+
+  expect_failures = [aws_db_subnet_group.copies]
+}
+
+run "scanner_db_cidr_overlapping_the_vpc_is_refused" {
+  command = plan
+
+  variables {
+    scan_data_stores = true
+    scanner_vpc_cidr = "10.255.0.0/16"
+  }
+
+  expect_failures = [aws_vpc_ipv4_cidr_block_association.db]
+}
+
+run "scanner_db_cidr_too_small_for_two_subnets_is_refused" {
+  command = plan
+
+  variables {
+    scan_data_stores = true
+    scanner_db_cidr  = "10.255.1.0/28"
+  }
+
+  expect_failures = [var.scanner_db_cidr]
+}
+
+run "wider_scanner_db_cidr_is_split_in_half" {
+  command = plan
+
+  variables {
+    scan_data_stores = true
+    scanner_db_cidr  = "100.64.0.0/24"
+  }
+
+  assert {
+    condition     = [for s in aws_subnet.db : s.cidr_block] == ["100.64.0.0/25", "100.64.0.128/25"]
+    error_message = "scanner_db_cidr must be split into two equal subnets."
+  }
+}
+
+run "a_single_zone_region_refuses_database_copies" {
+  command = plan
+
+  variables {
+    scan_data_stores = true
+  }
+
+  override_data {
+    target = data.aws_availability_zones.available
+    values = { names = ["us-east-1a"] }
+  }
+
+  expect_failures = [aws_subnet.db]
+}
+
 run "rds_only_reads_no_buckets_or_tables" {
   command = apply
 
@@ -691,18 +943,14 @@ run "rds_only_reads_no_buckets_or_tables" {
       }) == jsonencode({
       DataStoresList = ["Allow", [
         "rds:DescribeDBInstances", "rds:DescribeDBClusters", "rds:DescribeDBSnapshots",
-        "rds:DescribeDBClusterSnapshots", "rds:DescribeExportTasks", "rds:ListTagsForResource",
+        "rds:DescribeDBClusterSnapshots", "rds:DescribeOrderableDBInstanceOptions", "rds:ListTagsForResource",
       ]]
-      ExportAutomatedSnapshots = ["Allow", "rds:StartExportTask"]
-      PassExportRole           = ["Allow", "iam:PassRole"]
-      ExportKeyGrant           = ["Allow", "kms:CreateGrant"]
-      ExportKeyDescribe        = ["Allow", "kms:DescribeKey"]
-      SourceKeyGrant           = ["Allow", "kms:CreateGrant"]
-      SourceKeyDescribe        = ["Allow", "kms:DescribeKey"]
-      ReadExports              = ["Allow", ["s3:ListBucket", "s3:GetObject"]]
-      DecryptExports           = ["Allow", "kms:Decrypt"]
-      CleanUpExports           = ["Allow", "s3:DeleteObject"]
-      DenyOptedOutStores       = ["Deny", ["rds:StartExportTask"]]
+      RestoreCopies      = ["Allow", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CreateDBInstance", "rds:AddTagsToResource"]]
+      RestoreFromSources = ["Allow", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CreateDBInstance"]]
+      ChangeOwnCopies    = ["Allow", ["rds:ModifyDBInstance", "rds:ModifyDBCluster", "rds:DeleteDBInstance", "rds:DeleteDBCluster"]]
+      SourceKeyGrant     = ["Allow", "kms:CreateGrant"]
+      SourceKeyDescribe  = ["Allow", "kms:DescribeKey"]
+      DenyOptedOutStores = ["Deny", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot"]]
     })
     error_message = "With rds alone, buckets and tables may be neither listed nor read."
   }
@@ -711,10 +959,10 @@ run "rds_only_reads_no_buckets_or_tables" {
     condition = alltrue([
       length(aws_iam_role_policy.data_plan) == 0,
       length(aws_vpc_endpoint.dynamodb) == 0,
-      module.data_export[0].bucket_name == "streamsec-data-export-111111111111-us-east-1",
-      contains([for e in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].environment : "${e.name}=${e.value}"], "COLLECTOR_DATA_EXPORT_NAME=streamsec-data-export"),
+      length(aws_db_subnet_group.copies) == 1,
+      contains([for e in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].environment : "${e.name}=${e.value}"], "COLLECTOR_DB_SUBNET_GROUP=streamsec-scanner-db-us-east-1"),
     ])
-    error_message = "With rds alone, the orchestrator gets no bucket or table listing, and the export set is created and named to the scanner."
+    error_message = "With rds alone, the orchestrator gets no bucket or table listing, and the copies' subnet group is created and named to the scanner."
   }
 }
 

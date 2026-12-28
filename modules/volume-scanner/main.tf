@@ -521,6 +521,7 @@ resource "aws_cloudwatch_event_target" "daily" {
     aws_vpc_security_group_egress_rule.all,
     aws_vpc_security_group_egress_rule.data_https,
     aws_vpc_security_group_egress_rule.data_dns,
+    aws_vpc_security_group_egress_rule.data_copies,
     # Private DNS points the EBS API at the endpoint ENI; scanning before its ingress rule fails.
     aws_vpc_endpoint.ebs,
     aws_vpc_endpoint.ebs_byo,
@@ -531,14 +532,15 @@ resource "aws_cloudwatch_event_target" "daily" {
     aws_iam_role_policy.orchestrator,
     aws_iam_role_policy.execution_secrets,
     aws_iam_role_policy_attachment.execution,
-    # With scan_data_stores: the data policy, the export set and the DynamoDB endpoint.
+    # With scan_data_stores: the data policy, the DynamoDB endpoint and the copies' network.
     aws_iam_role_policy.data_stores,
     aws_iam_role_policy.data_plan,
     aws_iam_role_policy.data_task_spokes,
     aws_iam_role_policy.orchestrator_scan,
     aws_iam_role_policy_attachment.data_exclusions,
-    module.data_export,
     aws_vpc_endpoint.dynamodb,
+    aws_db_subnet_group.copies,
+    aws_vpc_security_group_ingress_rule.copies,
   ]
 }
 
@@ -606,6 +608,7 @@ resource "aws_lambda_invocation" "initial_scan" {
     aws_vpc_security_group_egress_rule.all,
     aws_vpc_security_group_egress_rule.data_https,
     aws_vpc_security_group_egress_rule.data_dns,
+    aws_vpc_security_group_egress_rule.data_copies,
     aws_vpc_endpoint.ebs,
     aws_vpc_endpoint.ebs_byo,
     aws_vpc_endpoint.s3,
