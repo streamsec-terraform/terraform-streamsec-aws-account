@@ -143,11 +143,13 @@ resource "aws_iam_role_policy" "data_stores" {
           "ForAllValues:StringEquals" = { "aws:TagKeys" = ["streamsec:scanner-copy", "streamsec:scanner-source"] }
         }
       },
-      # A copy is shared with the hub, and deleted after the hub's read; nothing else is changed or deleted.
+      # A copy is shared with the hub, checked to be shared with it alone, and deleted after the hub's read; nothing
+      # else is changed or deleted.
       {
-        Sid       = "ShareAndDeleteCopies"
-        Effect    = "Allow"
-        Action    = ["rds:ModifyDBSnapshotAttribute", "rds:ModifyDBClusterSnapshotAttribute", "rds:DeleteDBSnapshot", "rds:DeleteDBClusterSnapshot"]
+        Sid    = "ShareAndDeleteCopies"
+        Effect = "Allow"
+        Action = ["rds:ModifyDBSnapshotAttribute", "rds:ModifyDBClusterSnapshotAttribute", "rds:DescribeDBSnapshotAttributes",
+        "rds:DescribeDBClusterSnapshotAttributes", "rds:DeleteDBSnapshot", "rds:DeleteDBClusterSnapshot"]
         Resource  = local.snapshot_copy_arns
         Condition = { StringEquals = { "aws:ResourceTag/streamsec:scanner-copy" = "true" } }
       },

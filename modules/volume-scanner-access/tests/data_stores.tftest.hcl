@@ -129,7 +129,8 @@ run "data_stores_on" {
         "arn:aws:rds:*:444455556666:cluster-snapshot:stream-scan-?????????-??????????",
       ]]
       ShareAndDeleteCopies = ["Allow", [
-        "rds:ModifyDBSnapshotAttribute", "rds:ModifyDBClusterSnapshotAttribute", "rds:DeleteDBSnapshot", "rds:DeleteDBClusterSnapshot",
+        "rds:ModifyDBSnapshotAttribute", "rds:ModifyDBClusterSnapshotAttribute", "rds:DescribeDBSnapshotAttributes",
+        "rds:DescribeDBClusterSnapshotAttributes", "rds:DeleteDBSnapshot", "rds:DeleteDBClusterSnapshot",
         ], [
         "arn:aws:rds:*:444455556666:snapshot:stream-scan-?????????-??????????",
         "arn:aws:rds:*:444455556666:cluster-snapshot:stream-scan-?????????-??????????",
