@@ -12,6 +12,18 @@ variable "scanner_image" {
   nullable    = false
 }
 
+variable "scanner_version" {
+  description = "Scanner release to run: latest (the default) follows each new release; a release tag such as v0.5.62 pins that release, keeping scanner_image's registry and repository."
+  type        = string
+  default     = "latest"
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^(latest|v[0-9]+\\.[0-9]+\\.[0-9]+)$", var.scanner_version))
+    error_message = "scanner_version must be latest or a release tag such as v0.5.62."
+  }
+}
+
 # The image defaults every scan toggle to false; this module opts in to language packages only.
 variable "scan_language_packages" {
   description = "Detect language-level packages on disk (Python, Node, Ruby, Go, Rust, Java). The only toggle on by default."
