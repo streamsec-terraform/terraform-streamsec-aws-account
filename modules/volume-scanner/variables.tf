@@ -19,7 +19,7 @@ variable "scanner_version" {
   nullable    = false
 
   validation {
-    condition     = can(regex("^(latest|v[0-9]+\\.[0-9]+\\.[0-9]+)$", var.scanner_version))
+    condition     = can(regex("^(latest|v[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9})$", var.scanner_version))
     error_message = "scanner_version must be latest or a release tag such as v0.5.62."
   }
 }

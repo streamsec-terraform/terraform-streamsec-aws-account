@@ -815,10 +815,14 @@ run "china_partition_rejects_a_pinned_public_ecr_image" {
 run "scanner_version_latest_keeps_the_image_as_given" {
   command = apply
 
+  variables {
+    scanner_image = "public.ecr.aws/stream-security/volume-scanner:v0.5.60"
+  }
+
   assert {
     condition = alltrue([
       for definition in [aws_ecs_task_definition.this, aws_ecs_task_definition.worker] :
-      jsondecode(definition.container_definitions)[0].image == "public.ecr.aws/stream-security/volume-scanner:latest"
+      jsondecode(definition.container_definitions)[0].image == "public.ecr.aws/stream-security/volume-scanner:v0.5.60"
     ])
     error_message = "With scanner_version left at latest, both task definitions must run scanner_image unchanged."
   }
