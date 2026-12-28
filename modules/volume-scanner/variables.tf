@@ -95,6 +95,25 @@ variable "scan_images_at_rest" {
   nullable    = false
 }
 
+variable "scan_stopped_vms" {
+  description = "Also scan stopped instances, once a week, in each scan that starts on stopped_vm_scan_day. Each of those scans snapshots a stopped instance's volumes in full, as its earlier snapshot has aged out, which adds snapshot cost and scan time."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "stopped_vm_scan_day" {
+  description = "The weekday, in UTC, whose scans include stopped instances when scan_stopped_vms is true: Sunday to Saturday. Pick a day schedule_expression runs on; a schedule that runs more than once a day scans them in each run that day."
+  type        = string
+  default     = "Sunday"
+  nullable    = false
+
+  validation {
+    condition     = contains(["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"], lower(var.stopped_vm_scan_day))
+    error_message = "stopped_vm_scan_day must be a weekday name from Sunday to Saturday (any case)."
+  }
+}
+
 variable "workload_kinds" {
   description = "Workloads to scan besides EC2: \"lambda\", \"ecs\", \"lambda,ecs\", or \"\" to disable. Also gates the matching IAM grants."
   type        = string
