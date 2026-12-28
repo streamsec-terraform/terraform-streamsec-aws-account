@@ -55,6 +55,65 @@ variable "scan_kubernetes_volumes" {
   nullable    = false
 }
 
+variable "scan_data_stores" {
+  description = "Sample S3 buckets, DynamoDB tables and RDS databases for sensitive data, read only. Databases are read from exports of their automated snapshots, never restored. Adds a data task role with a data policy, an orchestrator role, a security group for data tasks, and, as data_store_types chooses, an export bucket, role and KMS key (rds) and a DynamoDB gateway endpoint in the module's VPC with a NAT (dynamodb). Stores tagged stream-data-scan = off are skipped."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "data_store_types" {
+  description = "With scan_data_stores: the store types to read, of s3, dynamodb and rds. Only their permissions are granted; the export bucket, role and KMS key are created only with rds, and the DynamoDB endpoint only with dynamodb."
+  type        = set(string)
+  default     = ["s3", "dynamodb", "rds"]
+  nullable    = false
+
+  validation {
+    condition     = length(var.data_store_types) > 0 && alltrue([for t in var.data_store_types : contains(["s3", "dynamodb", "rds"], t)])
+    error_message = "data_store_types takes one or more of s3, dynamodb and rds."
+  }
+}
+
+variable "data_exclusions" {
+  description = "With scan_data_stores: buckets, tables and databases never to read, by name, wildcard (* or ?), 12-digit account ID or ARN. Denied to the data task role in IAM, so the scanner reports them as unreadable; a wildcard bucket's objects are skipped by the scanner, not IAM. At most 40, each up to 128 characters."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition = length(var.data_exclusions) <= 40 && alltrue([
+      for e in var.data_exclusions : can(regex("^[A-Za-z0-9_.:/*?+=,@-]{1,128}$", e))
+    ])
+    error_message = "data_exclusions takes at most 40 names, wildcards, account IDs or ARNs of up to 128 characters: letters, digits and _ . : / * ? + = , @ - only."
+  }
+}
+
+variable "scan_images_at_rest" {
+  description = "Lets the scanner read any EBS snapshot this account can access, not only the ones it creates, so it can scan the disks of your AMIs. That includes your backup snapshots (AWS Backup, Data Lifecycle Manager and manual ones). It changes or deletes only snapshots carrying its own tag, Purpose=ebs-package-collector. False keeps it to those, and AMIs aren't scanned."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "scan_stopped_vms" {
+  description = "Also scan stopped instances, once a week, in each scan that starts on stopped_vm_scan_day. Each of those scans snapshots a stopped instance's volumes in full, as its earlier snapshot has aged out, which adds snapshot cost and scan time."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "stopped_vm_scan_day" {
+  description = "The weekday, in UTC, whose scans include stopped instances when scan_stopped_vms is true: Sunday to Saturday. Pick a day schedule_expression runs on; a schedule that runs more than once a day scans them in each run that day."
+  type        = string
+  default     = "Sunday"
+  nullable    = false
+
+  validation {
+    condition     = contains(["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"], lower(var.stopped_vm_scan_day))
+    error_message = "stopped_vm_scan_day must be a weekday name from Sunday to Saturday (any case)."
+  }
+}
+
 variable "workload_kinds" {
   description = "Workloads to scan besides EC2: \"lambda\", \"ecs\", \"lambda,ecs\", or \"\" to disable. Also gates the matching IAM grants."
   type        = string

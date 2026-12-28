@@ -71,11 +71,11 @@ resource "aws_iam_role_policy" "this" {
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Sid      = "Discover"
         Effect   = "Allow"
-        Action   = ["ec2:DescribeInstances", "ec2:DescribeVolumes", "ec2:DescribeSnapshots"]
+        Action   = ["ec2:DescribeInstances", "ec2:DescribeVolumes", "ec2:DescribeSnapshots", "ec2:DescribeImages"]
         Resource = "*"
       },
       {
@@ -152,18 +152,39 @@ resource "aws_iam_role_policy" "this" {
         Action   = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]
         Resource = "arn:${local.partition}:ecr:*:*:repository/*"
       },
-    ]
+      {
+        Sid      = "ImagesAtRestList"
+        Effect   = "Allow"
+        Action   = ["ecr:DescribeRepositories", "ecr:DescribeImages"]
+        Resource = "arn:${local.partition}:ecr:*:*:repository/*"
+      },
+      ],
+      # scan_images_at_rest: any snapshot, for AMI disks, backups included. Read only.
+      [for statement in [{
+        Sid      = "ReadAnySnapshot"
+        Effect   = "Allow"
+        Action   = ["ebs:ListSnapshotBlocks", "ebs:GetSnapshotBlock"]
+        Resource = "arn:${local.partition}:ec2:*:*:snapshot/*"
+      }] : statement if var.scan_images_at_rest],
+    )
   })
 }
 
 # Tells Stream this account's access is in place, and on destroy that it is gone. After
-# the role and its policy, so it is created last and destroyed first.
+# the role and its policies, so it is created last and destroyed first.
 resource "streamsec_aws_scanner_access_ack" "this" {
   hub_account_id         = local.hub_account_id
   spoke_cloud_account_id = data.aws_caller_identity.current.account_id
+  # The data role and the store types it covers; unset when off, as before.
+  scan_data_stores = var.scan_data_stores ? true : null
+  data_store_types = var.scan_data_stores ? var.data_store_types : null
 
   depends_on = [
     aws_iam_role.this,
     aws_iam_role_policy.this,
+    # With scan_data_stores: the data role and policy, and the export sets.
+    aws_iam_role.data,
+    aws_iam_role_policy.data_stores,
+    module.data_export,
   ]
 }

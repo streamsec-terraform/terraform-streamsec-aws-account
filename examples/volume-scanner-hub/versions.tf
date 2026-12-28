@@ -1,10 +1,10 @@
 terraform {
-  required_version = ">= 1.3"
+  required_version = ">= 1.4" # terraform_data
 
   required_providers {
     streamsec = {
       source  = "streamsec-terraform/streamsec"
-      version = ">= 1.14.0"
+      version = ">= 1.17.0"
     }
     aws = {
       source  = "hashicorp/aws"

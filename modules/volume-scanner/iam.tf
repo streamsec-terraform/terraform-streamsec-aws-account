@@ -54,6 +54,12 @@ locals {
       ]
       Resource = "arn:${local.partition}:ecr:*:*:repository/*"
     },
+    {
+      Sid      = "ImagesAtRestList"
+      Effect   = "Allow"
+      Action   = ["ecr:DescribeRepositories", "ecr:DescribeImages"]
+      Resource = "arn:${local.partition}:ecr:*:*:repository/*"
+    },
   ]
 
   # kms:ViaService is ec2.<region> only, matching the CloudFormation template.
@@ -83,11 +89,11 @@ locals {
       Sid    = "PassScannerRoles"
       Effect = "Allow"
       Action = "iam:PassRole"
-      Resource = [
+      Resource = concat([
         aws_iam_role.task.arn,
         aws_iam_role.execution.arn,
-      ]
-      # The task role holds this grant itself: without the condition, code
+      ], aws_iam_role.orchestrator[*].arn)
+      # The orchestrator's role holds this grant itself: without the condition, code
       # execution in the container could pass these roles to any service.
       Condition = {
         StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" }
@@ -186,6 +192,7 @@ resource "aws_iam_role_policy" "task" {
           "ec2:DescribeInstances",
           "ec2:DescribeVolumes",
           "ec2:DescribeSnapshots",
+          "ec2:DescribeImages",
         ]
         Resource = "*"
       },
@@ -246,6 +253,13 @@ resource "aws_iam_role_policy" "task" {
         }
       },
       ],
+      # scan_images_at_rest: any snapshot, for AMI disks, backups included. Read only.
+      [for statement in [{
+        Sid      = "ReadAnySnapshot"
+        Effect   = "Allow"
+        Action   = ["ebs:ListSnapshotBlocks", "ebs:GetSnapshotBlock"]
+        Resource = "arn:${local.partition}:ec2:${local.region}::snapshot/*"
+      }] : statement if var.scan_images_at_rest],
       # Per-kind workload scanning; workload_kinds = "" detaches it entirely.
       local.workload_statements,
       [for statement in local.kms_statements : statement if var.scan_encrypted_volumes],
@@ -255,15 +269,15 @@ resource "aws_iam_role_policy" "task" {
 }
 
 # Kept out of the task role's inline policy to avoid a dependency cycle: the role
-# would reference the task definition that already references it. Both the
-# orchestrator and worker tasks run as this role.
+# would reference the task definition that already references it. On the orchestrator's
+# role: the task role, which workers share, unless scan_data_stores gives it its own.
 resource "aws_iam_role_policy" "orchestrator" {
   name = "OrchestratorFanOut"
-  role = aws_iam_role.task.id
+  role = coalesce(one(aws_iam_role.orchestrator[*].id), aws_iam_role.task.id)
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = concat(local.run_family_task_statement, local.pass_scanner_roles_statement, [
+    Statement = concat(local.run_family_task_statement, local.pass_scanner_roles_statement, local.pass_data_task_role_statement, [
       {
         Sid       = "OrchestratorDescribeTasks"
         Effect    = "Allow"
@@ -288,6 +302,11 @@ resource "aws_iam_role_policy" "orchestrator" {
   # old family away before either new revision registers. Waiting keeps a failed
   # registration on the old orchestrator, still allowed to launch its workers.
   depends_on = [aws_ecs_task_definition.this]
+
+  # When scan_data_stores moves it to the orchestrator's role, the old copy stays until the new one lands.
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 ################################################################################

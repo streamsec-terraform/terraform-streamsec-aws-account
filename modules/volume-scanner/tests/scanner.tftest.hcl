@@ -67,6 +67,8 @@ run "container_environment_matches_the_cloudformation_defaults" {
         "COLLECTOR_SCAN_SECRETS=false",
         "COLLECTOR_SCAN_DATA_VOLUMES=true",
         "COLLECTOR_SCAN_KUBERNETES_VOLUMES=false",
+        "COLLECTOR_SCAN_STOPPED_VMS=false",
+        "COLLECTOR_STOPPED_VM_SCAN_DAY=Sunday",
         "COLLECTOR_MARK_SCANNED=true",
         "COLLECTOR_WORKLOAD_KINDS=lambda,ecs",
         "COLLECTOR_WORKLOAD_ONLY=false",
@@ -141,6 +143,8 @@ run "feature_toggles_reach_the_container" {
     scan_language_packages  = false
     scan_data_volumes       = false
     scan_kubernetes_volumes = true
+    scan_stopped_vms        = true
+    stopped_vm_scan_day     = "Wednesday"
     workload_kinds          = ""
     shard_size              = 250
     max_concurrent_shards   = 25
@@ -154,6 +158,8 @@ run "feature_toggles_reach_the_container" {
         "COLLECTOR_SCAN_LANGUAGE_PACKAGES=false",
         "COLLECTOR_SCAN_DATA_VOLUMES=false",
         "COLLECTOR_SCAN_KUBERNETES_VOLUMES=true",
+        "COLLECTOR_SCAN_STOPPED_VMS=true",
+        "COLLECTOR_STOPPED_VM_SCAN_DAY=Wednesday",
         "COLLECTOR_WORKLOAD_KINDS=",
         "COLLECTOR_SHARD_SIZE=250",
       "COLLECTOR_MAX_CONCURRENT_SHARDS=25"] :
@@ -161,6 +167,17 @@ run "feature_toggles_reach_the_container" {
     ])
     error_message = "Scanner toggles and scaling knobs must reach the container environment."
   }
+}
+
+# The scanner would fall back to Sunday on a name it can't read.
+run "stopped_vm_scan_day_rejects_a_non_weekday" {
+  command = plan
+
+  variables {
+    stopped_vm_scan_day = "Funday"
+  }
+
+  expect_failures = [var.stopped_vm_scan_day]
 }
 
 # Both task roles get it from the one container definition.
@@ -480,9 +497,36 @@ run "workload_iam_is_dropped_when_workload_scanning_is_off" {
   assert {
     condition = length([
       for s in jsondecode(aws_iam_role_policy.task.policy).Statement :
-      s if startswith(s.Sid, "Workload")
+      s if startswith(s.Sid, "Workload") || s.Sid == "ImagesAtRestList"
     ]) == 0
-    error_message = "Empty workload_kinds must attach no Workload* statements."
+    error_message = "Empty workload_kinds must attach no Workload* or ImagesAtRestList statements."
+  }
+}
+
+run "any_snapshot_is_readable_by_default" {
+  command = plan
+
+  assert {
+    condition = jsonencode([for s in jsondecode(aws_iam_role_policy.task.policy).Statement : s if s.Sid == "ReadAnySnapshot"]) == jsonencode([{
+      Sid      = "ReadAnySnapshot"
+      Effect   = "Allow"
+      Action   = ["ebs:ListSnapshotBlocks", "ebs:GetSnapshotBlock"]
+      Resource = "arn:aws:ec2:us-east-1::snapshot/*"
+    }])
+    error_message = "By default the task role must read any snapshot in its region, and only read."
+  }
+}
+
+run "scan_images_at_rest_off_reads_only_the_scanners_own_snapshots" {
+  command = plan
+
+  variables {
+    scan_images_at_rest = false
+  }
+
+  assert {
+    condition     = !contains([for s in jsondecode(aws_iam_role_policy.task.policy).Statement : s.Sid], "ReadAnySnapshot")
+    error_message = "With scan_images_at_rest false, the task role must not read snapshots it didn't create."
   }
 }
 
@@ -491,7 +535,7 @@ run "workload_iam_is_present_by_default" {
 
   assert {
     condition = alltrue([
-      for sid in ["WorkloadLambdaList", "WorkloadLambdaGet", "WorkloadEcsDiscovery", "WorkloadImageAuth", "WorkloadImagePull"] :
+      for sid in ["WorkloadLambdaList", "WorkloadLambdaGet", "WorkloadEcsDiscovery", "WorkloadImageAuth", "WorkloadImagePull", "ImagesAtRestList"] :
       contains([for s in jsondecode(aws_iam_role_policy.task.policy).Statement : s.Sid], sid)
     ])
     error_message = "Default workload_kinds must grant every Workload* statement."
