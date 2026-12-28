@@ -288,7 +288,7 @@ run "data_stores_on" {
       RestoreFromSources = [
         "arn:aws:rds:us-east-1:111111111111:snapshot:rds:*",
         "arn:aws:rds:us-east-1:111111111111:cluster-snapshot:rds:*",
-        "arn:aws:rds:us-east-1:111111111111:subgrp:streamsec-scanner-db-us-east-1",
+        "arn:aws:rds:us-east-1:111111111111:subgrp:streamsec-scanner-db-tf-us-east-1",
         "arn:aws:rds:us-east-1:111111111111:og:*",
         "arn:aws:rds:us-east-1:111111111111:pg:*",
         "arn:aws:rds:us-east-1:111111111111:cluster-pg:*",
@@ -341,7 +341,7 @@ run "data_stores_on" {
       length(setintersection(
         [for e in jsondecode(definition.container_definitions)[0].environment : "${e.name}=${e.value}"],
         [
-          "COLLECTOR_DB_SUBNET_GROUP=streamsec-scanner-db-us-east-1",
+          "COLLECTOR_DB_SUBNET_GROUP=streamsec-scanner-db-tf-us-east-1",
           "COLLECTOR_DB_SECURITY_GROUP_ID=${aws_security_group.copies[0].id}",
         ],
       )) == 2
@@ -357,7 +357,7 @@ run "data_stores_on" {
       [for s in aws_subnet.db : s.cidr_block] == ["10.255.1.0/28", "10.255.1.16/28"],
       [for s in aws_subnet.db : s.availability_zone] == ["us-east-1a", "us-east-1b"],
       alltrue([for s in aws_subnet.db : s.vpc_id == aws_vpc.this[0].id && !s.map_public_ip_on_launch]),
-      aws_db_subnet_group.copies[0].name == "streamsec-scanner-db-us-east-1",
+      aws_db_subnet_group.copies[0].name == "streamsec-scanner-db-tf-us-east-1",
       aws_db_subnet_group.copies[0].subnet_ids == toset(aws_subnet.db[*].id),
       aws_vpc.this[0].cidr_block == "10.255.0.0/24",
     ])
@@ -375,7 +375,7 @@ run "data_stores_on" {
 
   assert {
     condition = alltrue([
-      aws_security_group.copies[0].name == "streamsec-scanner-db-copy-us-east-1",
+      aws_security_group.copies[0].name == "streamsec-scanner-db-copy-tf-us-east-1",
       aws_security_group.copies[0].vpc_id == aws_vpc.this[0].id,
       jsonencode({ for k, r in aws_vpc_security_group_ingress_rule.copies : k => [r.security_group_id, r.ip_protocol, r.from_port, r.to_port, r.referenced_security_group_id, r.cidr_ipv4] }) == jsonencode({
         mysql    = [aws_security_group.copies[0].id, "tcp", 3306, 3306, aws_security_group.data[0].id, null]
@@ -609,11 +609,11 @@ run "copies_network_follows_resource_prefix" {
 
   assert {
     condition = alltrue([
-      aws_db_subnet_group.copies[0].name == "teamb1234-streamsec-scanner-db-ap-southeast-1",
-      aws_security_group.copies[0].name == "TeamB1234-streamsec-scanner-db-copy-ap-southeast-1",
+      aws_db_subnet_group.copies[0].name == "teamb1234-streamsec-scanner-db-tf-ap-southeast-1",
+      aws_security_group.copies[0].name == "TeamB1234-streamsec-scanner-db-copy-tf-ap-southeast-1",
       contains(
         flatten([for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Resource if s.Sid == "RestoreFromSources"]),
-        "arn:aws:rds:ap-southeast-1:111111111111:subgrp:teamb1234-streamsec-scanner-db-ap-southeast-1",
+        "arn:aws:rds:ap-southeast-1:111111111111:subgrp:teamb1234-streamsec-scanner-db-tf-ap-southeast-1",
       ),
     ])
     error_message = "The subnet group, in the lower case RDS keeps, and the copies' security group must carry resource_prefix and the Region, and the policy must name that subnet group."
@@ -792,7 +792,7 @@ run "own_vpc_db_subnets_make_the_copies_subnet_group" {
       keys(data.aws_subnet.db) == ["0", "1"],
       contains(
         [for e in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].environment : "${e.name}=${e.value}"],
-        "COLLECTOR_DB_SUBNET_GROUP=streamsec-scanner-db-us-east-1",
+        "COLLECTOR_DB_SUBNET_GROUP=streamsec-scanner-db-tf-us-east-1",
       ),
       contains([for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Sid], "RestoreCopies"),
     ])
@@ -960,7 +960,7 @@ run "rds_only_reads_no_buckets_or_tables" {
       length(aws_iam_role_policy.data_plan) == 0,
       length(aws_vpc_endpoint.dynamodb) == 0,
       length(aws_db_subnet_group.copies) == 1,
-      contains([for e in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].environment : "${e.name}=${e.value}"], "COLLECTOR_DB_SUBNET_GROUP=streamsec-scanner-db-us-east-1"),
+      contains([for e in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].environment : "${e.name}=${e.value}"], "COLLECTOR_DB_SUBNET_GROUP=streamsec-scanner-db-tf-us-east-1"),
     ])
     error_message = "With rds alone, the orchestrator gets no bucket or table listing, and the copies' subnet group is created and named to the scanner."
   }

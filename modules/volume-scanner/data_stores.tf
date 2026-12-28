@@ -26,7 +26,7 @@ locals {
   }
 
   # Lower case: RDS stores subnet group names so, and IAM matches ARNs case-sensitively.
-  db_subnet_group_name = lower("${local.name_prefix}streamsec-scanner-db-${local.region}")
+  db_subnet_group_name = lower("${local.name_prefix}streamsec-scanner-db-tf-${local.region}")
   rds_arn_prefix       = "arn:${local.partition}:rds:${local.region}:${local.account_id}"
   # The scanner's copies: named stream-scan-<id> and tagged streamsec:scanner-copy = true.
   db_copy_arns = ["${local.rds_arn_prefix}:db:stream-scan-*", "${local.rds_arn_prefix}:cluster:stream-scan-*"]
@@ -560,11 +560,11 @@ resource "aws_db_subnet_group" "copies" {
 resource "aws_security_group" "copies" {
   count = local.db_network ? 1 : 0
 
-  name        = "${local.name_prefix}streamsec-scanner-db-copy-${local.region}"
+  name        = "${local.name_prefix}streamsec-scanner-db-copy-tf-${local.region}"
   description = "Stream Security scanner database copies - from data tasks only"
   vpc_id      = local.scanner_vpc_id
 
-  tags = merge(local.tags, { Name = "${local.name_prefix}streamsec-scanner-db-copy-${local.region}" })
+  tags = merge(local.tags, { Name = "${local.name_prefix}streamsec-scanner-db-copy-tf-${local.region}" })
 }
 
 resource "aws_vpc_security_group_ingress_rule" "copies" {
