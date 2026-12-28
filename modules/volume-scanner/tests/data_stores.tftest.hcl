@@ -270,6 +270,7 @@ run "data_stores_on" {
       DecryptDataStores   = ["Allow", "kms:Decrypt"]
       RestoreCopies       = ["Allow", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CreateDBInstance", "rds:AddTagsToResource"]]
       RestoreFromSources  = ["Allow", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CreateDBInstance"]]
+      RestoreFromCovered  = ["Allow", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot"]]
       ChangeOwnCopies     = ["Allow", ["rds:ModifyDBInstance", "rds:ModifyDBCluster", "rds:DeleteDBInstance", "rds:DeleteDBCluster"]]
       CopyKeyUse          = ["Allow", ["kms:Decrypt", "kms:DescribeKey", "kms:Encrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*"]]
       CopyKeyGrant        = ["Allow", "kms:CreateGrant"]
@@ -288,7 +289,7 @@ run "data_stores_on" {
     condition = jsonencode({
       for statement in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement :
       statement.Sid => statement.Resource
-      if contains(["DynamoDBRead", "RestoreCopies", "RestoreFromSources", "ChangeOwnCopies", "CopyKeyUse", "CopyKeyGrant"], statement.Sid)
+      if contains(["DynamoDBRead", "RestoreCopies", "RestoreFromSources", "RestoreFromCovered", "ChangeOwnCopies", "CopyKeyUse", "CopyKeyGrant"], statement.Sid)
       }) == jsonencode({
       DynamoDBRead = "arn:aws:dynamodb:us-east-1:111111111111:table/*"
       RestoreCopies = [
@@ -302,6 +303,8 @@ run "data_stores_on" {
         "arn:aws:rds:us-east-1:111111111111:og:*",
         "arn:aws:rds:us-east-1:111111111111:pg:*",
         "arn:aws:rds:us-east-1:111111111111:cluster-pg:*",
+      ]
+      RestoreFromCovered = [
         "arn:aws:rds:us-east-1:*:snapshot:stream-scan-?????????-??????????",
         "arn:aws:rds:us-east-1:*:cluster-snapshot:stream-scan-?????????-??????????",
       ]
@@ -574,6 +577,55 @@ run "data_exclusions_refuse_what_iam_cant_hold" {
   expect_failures = [var.data_exclusions]
 }
 
+# covered_accounts_org_id: the copy key and shared-copy restores only for accounts in that organization.
+run "covered_accounts_org_limits_the_copy_key_and_restores" {
+  # apply: the data policy names the copy key's ARN, known only then.
+  command = apply
+
+  variables {
+    scan_data_stores        = true
+    covered_accounts_org_id = "o-a1b2c3d4e5"
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      [for s in jsondecode(aws_kms_key.copies[0].policy).Statement : s.Condition.StringEquals == {
+        "kms:ViaService"     = "rds.us-east-1.amazonaws.com"
+        "aws:PrincipalOrgID" = "o-a1b2c3d4e5"
+      } if s.Sid != "ThisAccount"],
+      [for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement :
+      s.Condition == { StringEquals = { "aws:ResourceOrgID" = "o-a1b2c3d4e5" } } if s.Sid == "RestoreFromCovered"],
+    ]))
+    error_message = "With an organization, covered accounts' roles must be in it to use the copy key, and shared copies restored only from its accounts."
+  }
+}
+
+run "without_a_covered_accounts_org_restores_have_no_org_condition" {
+  command = apply
+
+  variables {
+    scan_data_stores = true
+  }
+
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : !can(s.Condition) if s.Sid == "RestoreFromCovered"
+    ])
+    error_message = "Without an organization, shared copies are restored by the copy name alone."
+  }
+}
+
+run "covered_accounts_org_must_be_an_organization_id" {
+  command = plan
+
+  variables {
+    scan_data_stores        = true
+    covered_accounts_org_id = "r-a1b2"
+  }
+
+  expect_failures = [var.covered_accounts_org_id]
+}
+
 run "public_ip_layout_adds_no_dynamodb_endpoint" {
   command = plan
 
@@ -686,7 +738,7 @@ run "copies_network_follows_resource_prefix" {
         "arn:aws:rds:ap-southeast-1:111111111111:subgrp:teamb1234-streamsec-scanner-db-tf-ap-southeast-1",
       ),
       contains(
-        flatten([for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Resource if s.Sid == "RestoreFromSources"]),
+        flatten([for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Resource if s.Sid == "RestoreFromCovered"]),
         "arn:aws:rds:ap-southeast-1:*:snapshot:stream-scan-?????????-??????????",
       ),
       aws_kms_alias.copies[0].name == "alias/TeamB1234-streamsec-scanner-db-copy-tf-ap-southeast-1",
@@ -1035,6 +1087,7 @@ run "rds_only_reads_no_buckets_or_tables" {
       ]]
       RestoreCopies      = ["Allow", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CreateDBInstance", "rds:AddTagsToResource"]]
       RestoreFromSources = ["Allow", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CreateDBInstance"]]
+      RestoreFromCovered = ["Allow", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot"]]
       ChangeOwnCopies    = ["Allow", ["rds:ModifyDBInstance", "rds:ModifyDBCluster", "rds:DeleteDBInstance", "rds:DeleteDBCluster"]]
       CopyKeyUse         = ["Allow", ["kms:Decrypt", "kms:DescribeKey", "kms:Encrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*"]]
       CopyKeyGrant       = ["Allow", "kms:CreateGrant"]

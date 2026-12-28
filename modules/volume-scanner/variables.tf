@@ -62,6 +62,17 @@ variable "scan_data_stores" {
   nullable    = false
 }
 
+variable "covered_accounts_org_id" {
+  description = "With scan_data_stores and rds: the AWS Organizations ID (o-...) of the accounts this scanner covers. When set, only their data roles in that organization may use the copy key, and the scanner restores shared copies only from accounts in it. Null allows any account's StreamScannerSpokeDataRole, only through RDS in this region."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.covered_accounts_org_id == null || can(regex("^o-[a-z0-9]{10,32}$", var.covered_accounts_org_id))
+    error_message = "covered_accounts_org_id must be an AWS Organizations ID, o- followed by 10 to 32 lower-case letters or digits."
+  }
+}
+
 variable "data_store_types" {
   description = "With scan_data_stores: the store types to read, of s3, dynamodb and rds. Only their permissions are granted; the copies' subnets, DB subnet group and security group are created only with rds, and the DynamoDB endpoint only with dynamodb."
   type        = set(string)

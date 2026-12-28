@@ -20,6 +20,7 @@ locals {
     DecryptDataStores   = local.scan_s3 || local.scan_dynamodb
     RestoreCopies       = local.db_network
     RestoreFromSources  = local.db_network
+    RestoreFromCovered  = local.db_network
     ChangeOwnCopies     = local.db_network
     CopyKeyUse          = local.db_network
     CopyKeyGrant        = local.db_network
@@ -33,6 +34,8 @@ locals {
   # The scanner's copies: named stream-scan-<id> and tagged streamsec:scanner-copy = true.
   # The scanner's copy ids have this form, so no customer database can match by chance.
   db_copy_arns = ["${local.rds_arn_prefix}:db:stream-scan-?????????-??????????*", "${local.rds_arn_prefix}:cluster:stream-scan-?????????-??????????*"]
+  # With covered_accounts_org_id, the copy key's covered accounts must be in that organization.
+  covered_org_only = { for k, v in { "aws:PrincipalOrgID" = var.covered_accounts_org_id } : k => v if v != null }
   # Covered accounts' snapshot copies, shared with this account under the copy key.
   spoke_copy_snapshot_arns = [
     for type in ["snapshot", "cluster-snapshot"] : "arn:${local.partition}:rds:${local.region}:*:${type}:stream-scan-?????????-??????????"
@@ -342,15 +345,22 @@ resource "aws_iam_role_policy" "data_stores" {
         Sid    = "RestoreFromSources"
         Effect = "Allow"
         Action = ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CreateDBInstance"]
-        Resource = concat([
+        Resource = [
           "${local.rds_arn_prefix}:snapshot:rds:*",
           "${local.rds_arn_prefix}:cluster-snapshot:rds:*",
           "${local.rds_arn_prefix}:subgrp:${local.db_subnet_group_name}",
           "${local.rds_arn_prefix}:og:*",
           "${local.rds_arn_prefix}:pg:*",
           "${local.rds_arn_prefix}:cluster-pg:*",
-        ], local.spoke_copy_snapshot_arns)
+        ]
       },
+      # Covered accounts' shared copies; with covered_accounts_org_id, only from accounts in that organization.
+      merge({
+        Sid      = "RestoreFromCovered"
+        Effect   = "Allow"
+        Action   = ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot"]
+        Resource = local.spoke_copy_snapshot_arns
+      }, var.covered_accounts_org_id == null ? {} : { Condition = { StringEquals = { "aws:ResourceOrgID" = var.covered_accounts_org_id } } }),
       # A copy's master password, and its deletion after the read.
       {
         Sid       = "ChangeOwnCopies"
@@ -644,7 +654,7 @@ resource "aws_kms_key" "copies" {
         Resource  = "*"
         Condition = {
           ArnLike      = { "aws:PrincipalArn" = "arn:${local.partition}:iam::*:role/StreamScannerSpokeDataRole" }
-          StringEquals = { "kms:ViaService" = "rds.${local.region}.${local.kms_endpoint_suffix}" }
+          StringEquals = merge({ "kms:ViaService" = "rds.${local.region}.${local.kms_endpoint_suffix}" }, local.covered_org_only)
         }
       },
       {
@@ -655,7 +665,7 @@ resource "aws_kms_key" "copies" {
         Resource  = "*"
         Condition = {
           ArnLike      = { "aws:PrincipalArn" = "arn:${local.partition}:iam::*:role/StreamScannerSpokeDataRole" }
-          StringEquals = { "kms:ViaService" = "rds.${local.region}.${local.kms_endpoint_suffix}" }
+          StringEquals = merge({ "kms:ViaService" = "rds.${local.region}.${local.kms_endpoint_suffix}" }, local.covered_org_only)
           Bool         = { "kms:GrantIsForAWSResource" = "true" }
         }
       },
