@@ -13,7 +13,7 @@ variable "scanner_image" {
 }
 
 variable "scanner_version" {
-  description = "Scanner release to run: latest (the default) follows each new release; a release tag such as v0.5.62 pins that release, keeping scanner_image's registry and repository."
+  description = "Scanner release to run: latest (the default) runs scanner_image as given; a release tag such as v0.5.62 replaces its tag or digest, keeping its registry and repository."
   type        = string
   default     = "latest"
   nullable    = false
