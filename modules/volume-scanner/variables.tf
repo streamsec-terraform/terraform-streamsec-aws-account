@@ -68,14 +68,25 @@ variable "scan_kubernetes_volumes" {
 }
 
 variable "scan_data_stores" {
-  description = "Sample S3 buckets, DynamoDB tables and RDS databases for sensitive data, read only. Databases are read from exports of their automated snapshots, never restored. Adds a data task role with a data policy, an orchestrator role, a security group for data tasks, and, as data_store_types chooses, an export bucket, role and KMS key (rds) and a DynamoDB gateway endpoint in the module's VPC with a NAT (dynamodb). Stores tagged stream-data-scan = off are skipped."
+  description = "Sample S3 buckets, DynamoDB tables and RDS databases for sensitive data, read only. A database is read from a temporary private copy restored from its latest automated snapshot, deleted after the read. Adds a data task role with a data policy, an orchestrator role, a security group for data tasks, and, as data_store_types chooses, a DB subnet group and security group for the copies (rds) and a DynamoDB gateway endpoint in the module's VPC with a NAT (dynamodb). Stores tagged stream-data-scan = off are skipped."
   type        = bool
   default     = false
   nullable    = false
 }
 
+variable "covered_accounts_org_id" {
+  description = "With scan_data_stores and rds: the AWS Organizations ID (o-...) of the accounts this scanner covers. When set, only their data roles in that organization may use the copy key, and the scanner restores shared copies only from accounts in it. Null allows any account's StreamScannerSpokeDataRole, only through RDS in this region."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.covered_accounts_org_id == null || can(regex("^o-[a-z0-9]{10,32}$", var.covered_accounts_org_id))
+    error_message = "covered_accounts_org_id must be an AWS Organizations ID, o- followed by 10 to 32 lower-case letters or digits."
+  }
+}
+
 variable "data_store_types" {
-  description = "With scan_data_stores: the store types to read, of s3, dynamodb and rds. Only their permissions are granted; the export bucket, role and KMS key are created only with rds, and the DynamoDB endpoint only with dynamodb."
+  description = "With scan_data_stores: the store types to read, of s3, dynamodb and rds. Only their permissions are granted; the copies' subnets, DB subnet group and security group are created only with rds, and the DynamoDB endpoint only with dynamodb."
   type        = set(string)
   default     = ["s3", "dynamodb", "rds"]
   nullable    = false
@@ -228,6 +239,18 @@ variable "subnet_ids" {
   }
 }
 
+variable "db_subnet_ids" {
+  description = "With scan_data_stores, rds in data_store_types and create_scanner_vpc = false: private subnets of vpc_id in two or more availability zones, for the scanner's temporary database copies. They need no internet route. Empty means databases are listed but not read."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for id in var.db_subnet_ids : trimspace(id) != ""]) && length(var.db_subnet_ids) != 1
+    error_message = "db_subnet_ids takes no blank entries, and either none or two or more subnets: RDS needs a DB subnet group in two availability zones."
+  }
+}
+
 ################################################################################
 # Advanced — the console exposes none of these; the CloudFormation template
 # hardcodes them, and every default below reproduces the console deployment
@@ -290,6 +313,18 @@ variable "scanner_vpc_cidr" {
     # Every operand is total (try) — Terraform only short-circuits && / || from v1.12.
     condition     = can(cidrnetmask(var.scanner_vpc_cidr)) && can(cidrsubnet(var.scanner_vpc_cidr, 1, 1)) && try(tonumber(split("/", var.scanner_vpc_cidr)[1]), 0) <= 27 && try(tonumber(split("/", var.scanner_vpc_cidr)[1]), 0) >= 16
     error_message = "scanner_vpc_cidr must be a valid IPv4 CIDR block between /16 and /27: AWS rejects anything larger, and the block is split into two subnets."
+  }
+}
+
+variable "scanner_db_cidr" {
+  description = "With scan_data_stores, rds in data_store_types and create_scanner_vpc: a second CIDR for the scanner VPC, split in half into two private subnets in two availability zones for the scanner's temporary database copies. Must not overlap scanner_vpc_cidr."
+  type        = string
+  default     = "10.255.1.0/27"
+  nullable    = false
+
+  validation {
+    condition     = can(cidrnetmask(var.scanner_db_cidr)) && can(cidrsubnet(var.scanner_db_cidr, 1, 1)) && try(tonumber(split("/", var.scanner_db_cidr)[1]), 0) <= 27 && try(tonumber(split("/", var.scanner_db_cidr)[1]), 0) >= 16
+    error_message = "scanner_db_cidr must be a valid IPv4 CIDR block between /16 and /27: AWS rejects a larger VPC block, and it is split into two subnets of at least /28."
   }
 }
 
