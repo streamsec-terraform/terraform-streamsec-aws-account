@@ -355,12 +355,13 @@ resource "aws_iam_role_policy" "data_stores" {
           "${local.rds_arn_prefix}:cluster-pg:*",
         ]
       },
-      # Covered accounts' shared copies; with covered_accounts_org_id, only from accounts in that organization.
+      # Covered accounts' shared copies, and an instance copy's option group, which RDS checks in the covered account;
+      # with covered_accounts_org_id, only from accounts in that organization.
       merge({
         Sid      = "RestoreFromCovered"
         Effect   = "Allow"
         Action   = ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot"]
-        Resource = local.spoke_copy_snapshot_arns
+        Resource = concat(local.spoke_copy_snapshot_arns, ["arn:${local.partition}:rds:${local.region}:*:og:*"])
       }, var.covered_accounts_org_id == null ? {} : { Condition = { StringEquals = { "aws:ResourceOrgID" = var.covered_accounts_org_id } } }),
       # A copy's master password, and its deletion after the read.
       {
