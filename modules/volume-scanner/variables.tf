@@ -118,6 +118,7 @@ variable "scan_images_at_rest" {
   nullable    = false
 }
 
+# tflint-ignore: terraform_unused_declarations
 variable "scan_stopped_vms" {
   description = "No longer used: the scanner scans running instances only. Kept so existing configurations still plan; it will be removed in the next major version."
   type        = bool
@@ -125,6 +126,7 @@ variable "scan_stopped_vms" {
   nullable    = false
 }
 
+# tflint-ignore: terraform_unused_declarations
 variable "stopped_vm_scan_day" {
   description = "No longer used: the scanner scans running instances only. Kept so existing configurations still plan; it will be removed in the next major version."
   type        = string
