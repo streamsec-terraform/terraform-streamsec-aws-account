@@ -161,7 +161,6 @@ run "data_stores_are_off_by_default" {
       aws_ecs_task_definition.this.task_role_arn == aws_iam_role.task.arn,
       aws_iam_role_policy.orchestrator.role == aws_iam_role.task.id,
       !strcontains(aws_iam_role_policy.orchestrator.policy, "PassDataTaskRole"),
-      length(aws_iam_policy.data_exclusions) == 0,
       length(aws_iam_role_policy.orchestrator_scan) == 0,
       length(aws_iam_role_policy.data_task_spokes) == 0,
     ])
@@ -266,22 +265,17 @@ run "data_stores_on" {
         "s3:GetBucketLocation", "s3:GetBucketRequestPayment", "s3:GetBucketTagging",
         "s3:GetInventoryConfiguration", "s3:ListBucket", "s3:GetObject",
       ]]
-      DynamoDBRead        = ["Allow", ["dynamodb:DescribeTable", "dynamodb:ListTagsOfResource", "dynamodb:Scan"]]
-      DecryptDataStores   = ["Allow", "kms:Decrypt"]
-      RestoreCopies       = ["Allow", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CreateDBInstance", "rds:AddTagsToResource"]]
-      RestoreFromSources  = ["Allow", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CreateDBInstance"]]
-      RestoreFromCovered  = ["Allow", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot"]]
-      ChangeOwnCopies     = ["Allow", ["rds:ModifyDBInstance", "rds:ModifyDBCluster", "rds:DeleteDBInstance", "rds:DeleteDBCluster"]]
-      CopyKeyUse          = ["Allow", ["kms:Decrypt", "kms:DescribeKey", "kms:Encrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*"]]
-      CopyKeyGrant        = ["Allow", "kms:CreateGrant"]
-      SourceKeyGrant      = ["Allow", "kms:CreateGrant"]
-      SourceKeyDescribe   = ["Allow", "kms:DescribeKey"]
-      RdsServiceRole      = ["Allow", "iam:CreateServiceLinkedRole"]
-      DenyOptedOutObjects = ["Deny", "s3:GetObject"]
-      DenyOptedOutStores = ["Deny", [
-        "s3:GetObject", "s3:ListBucket", "dynamodb:Scan",
-        "rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot",
-      ]]
+      DynamoDBRead       = ["Allow", ["dynamodb:DescribeTable", "dynamodb:ListTagsOfResource", "dynamodb:Scan"]]
+      DecryptDataStores  = ["Allow", "kms:Decrypt"]
+      RestoreCopies      = ["Allow", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CreateDBInstance", "rds:AddTagsToResource"]]
+      RestoreFromSources = ["Allow", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CreateDBInstance"]]
+      RestoreFromCovered = ["Allow", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot"]]
+      ChangeOwnCopies    = ["Allow", ["rds:ModifyDBInstance", "rds:ModifyDBCluster", "rds:DeleteDBInstance", "rds:DeleteDBCluster"]]
+      CopyKeyUse         = ["Allow", ["kms:Decrypt", "kms:DescribeKey", "kms:Encrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*"]]
+      CopyKeyGrant       = ["Allow", "kms:CreateGrant"]
+      SourceKeyGrant     = ["Allow", "kms:CreateGrant"]
+      SourceKeyDescribe  = ["Allow", "kms:DescribeKey"]
+      RdsServiceRole     = ["Allow", "iam:CreateServiceLinkedRole"]
     })
     error_message = "The data policy's statements changed."
   }
@@ -321,14 +315,8 @@ run "data_stores_on" {
   }
 
   assert {
-    condition = jsonencode({
-      for statement in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement :
-      statement.Sid => statement.Condition if statement.Effect == "Deny"
-      }) == jsonencode({
-      DenyOptedOutObjects = { StringEqualsIgnoreCase = { "s3:ExistingObjectTag/stream-data-scan" = "off" } }
-      DenyOptedOutStores  = { StringEqualsIgnoreCase = { "aws:ResourceTag/stream-data-scan" = "off" } }
-    })
-    error_message = "The opt-out tag is stream-data-scan = off, on objects and on stores."
+    condition     = !strcontains(aws_iam_role_policy.data_stores[0].policy, "stream-data-scan")
+    error_message = "No store is denied by tag: Stream Security's data settings choose what is read."
   }
 
   assert {
@@ -493,90 +481,6 @@ run "data_stores_on" {
     ))
     error_message = "Data children get their own group with HTTPS out, and both task definitions must name it."
   }
-}
-
-run "data_exclusions_are_denied_to_the_data_task_role" {
-  command = plan
-
-  variables {
-    scan_data_stores = true
-    data_exclusions  = ["*logs*", "Prod", "123456789012", "arn:aws:rds:us-east-1:111111111111:db:PG", "arn:aws:s3:::x"]
-  }
-
-  assert {
-    condition     = length(aws_iam_policy.data_exclusions) == 1 && aws_iam_role_policy_attachment.data_exclusions[0].role == aws_iam_role.data_task[0].name
-    error_message = "The exclusions must be one managed policy on the data task role."
-  }
-
-  assert {
-    condition = alltrue([for s in jsondecode(aws_iam_policy.data_exclusions[0].policy).Statement : s.Effect == "Deny"]) && {
-      for s in jsondecode(aws_iam_policy.data_exclusions[0].policy).Statement : s.Sid => s.Resource if s.Sid != "DenyExcludedAccountBuckets"
-      } == {
-      DenyExcludedBuckets   = ["arn:aws:s3:::*logs*", "arn:aws:s3:::Prod", "arn:aws:s3:::x"]
-      DenyExcludedObjects   = ["arn:aws:s3:::Prod/*", "arn:aws:s3:::x/*"]
-      DenyExcludedTables    = ["arn:aws:dynamodb:*:*:table/*logs*", "arn:aws:dynamodb:*:*:table/Prod", "arn:aws:dynamodb:*:*:table/Prod/*"]
-      DenyExcludedSnapshots = ["arn:aws:rds:*:*:*snapshot:rds:*logs*-????-??-??-??-??", "arn:aws:rds:*:*:*snapshot:rds:prod-????-??-??-??-??", "arn:aws:rds:us-east-1:111111111111:snapshot:rds:pg-????-??-??-??-??"]
-      DenyExcludedAccounts  = ["arn:aws:dynamodb:*:123456789012:*", "arn:aws:rds:*:123456789012:*", "arn:aws:iam::123456789012:role/*"]
-    }
-    error_message = "Each exclusion must be denied as its bucket, objects, table, snapshots or account; a wildcard's objects are left to the bucket deny; a table's indexes are denied with it; snapshot ids are lower case."
-  }
-
-  assert {
-    condition = [
-      for s in jsondecode(aws_iam_policy.data_exclusions[0].policy).Statement : s.Condition if s.Sid == "DenyExcludedAccountBuckets"
-    ] == [{ StringEquals = { "s3:ResourceAccount" = ["123456789012"] } }]
-    error_message = "An excluded account's buckets must be denied by the bucket's account."
-  }
-
-  assert {
-    condition = jsonencode({
-      for s in jsondecode(aws_iam_policy.data_exclusions[0].policy).Statement : s.Sid => s.Action
-      if contains(["DenyExcludedSnapshots", "DenyExcludedAccounts"], s.Sid)
-      }) == jsonencode({
-      DenyExcludedAccounts  = ["dynamodb:Scan", "dynamodb:DescribeTable", "rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "sts:AssumeRole"]
-      DenyExcludedSnapshots = ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot"]
-    })
-    error_message = "An excluded database's snapshots, and an excluded account's, must not be restored."
-  }
-}
-
-run "data_exclusions_fit_their_policies_and_need_data_stores" {
-  command = plan
-
-  variables {
-    scan_data_stores = true
-    data_exclusions  = [for i in range(40) : format("%03d%s", i, join("", [for j in range(125) : "a"]))]
-  }
-
-  assert {
-    # IAM counts the policy with the partition resolved; aws-us-gov is 7 characters longer.
-    condition     = alltrue([for p in aws_iam_policy.data_exclusions : length(p.policy) + 7 * 25 <= 6144]) && length(aws_iam_policy.data_exclusions) <= 8
-    error_message = "Every exclusion policy must fit a managed policy, and the role's attachments stay under its quota."
-  }
-}
-
-run "data_exclusions_without_data_stores_add_nothing" {
-  command = plan
-
-  variables {
-    data_exclusions = ["prod"]
-  }
-
-  assert {
-    condition     = length(aws_iam_policy.data_exclusions) == 0
-    error_message = "Without scan_data_stores there is no data task role to deny anything to."
-  }
-}
-
-run "data_exclusions_refuse_what_iam_cant_hold" {
-  command = plan
-
-  variables {
-    scan_data_stores = true
-    data_exclusions  = ["a'b"]
-  }
-
-  expect_failures = [var.data_exclusions]
 }
 
 # covered_accounts_org_id: the copy key and shared-copy restores only for accounts in that organization.
@@ -772,10 +676,8 @@ run "without_rds_no_copies_network_and_no_database_grants" {
         "s3:GetBucketLocation", "s3:GetBucketRequestPayment", "s3:GetBucketTagging",
         "s3:GetInventoryConfiguration", "s3:ListBucket", "s3:GetObject",
       ]]
-      DynamoDBRead        = ["Allow", ["dynamodb:DescribeTable", "dynamodb:ListTagsOfResource", "dynamodb:Scan"]]
-      DecryptDataStores   = ["Allow", "kms:Decrypt"]
-      DenyOptedOutObjects = ["Deny", "s3:GetObject"]
-      DenyOptedOutStores  = ["Deny", ["s3:GetObject", "s3:ListBucket", "dynamodb:Scan"]]
+      DynamoDBRead      = ["Allow", ["dynamodb:DescribeTable", "dynamodb:ListTagsOfResource", "dynamodb:Scan"]]
+      DecryptDataStores = ["Allow", "kms:Decrypt"]
     })
     error_message = "Without rds, the data policy may grant nothing for databases."
   }
@@ -808,11 +710,10 @@ run "s3_only_reads_no_tables" {
     condition = jsonencode({
       for statement in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement :
       statement.Sid => [statement.Action, try(statement.Condition.StringEquals["kms:ViaService"], null)]
-      if contains(["DataStoresList", "DecryptDataStores", "DynamoDBRead", "DenyOptedOutStores"], statement.Sid)
+      if contains(["DataStoresList", "DecryptDataStores", "DynamoDBRead"], statement.Sid)
       }) == jsonencode({
-      DataStoresList     = [["s3:ListAllMyBuckets"], null]
-      DecryptDataStores  = ["kms:Decrypt", ["s3.us-east-1.amazonaws.com"]]
-      DenyOptedOutStores = [["s3:GetObject", "s3:ListBucket"], null]
+      DataStoresList    = [["s3:ListAllMyBuckets"], null]
+      DecryptDataStores = ["kms:Decrypt", ["s3.us-east-1.amazonaws.com"]]
     })
     error_message = "With s3 alone, tables may be neither listed, read nor decrypted."
   }
@@ -852,7 +753,7 @@ run "dynamodb_only_reads_no_buckets" {
   assert {
     condition = alltrue([
       [for s in jsondecode(aws_iam_role_policy.data_plan[0].policy).Statement : s.Sid] == ["ListTables"],
-      [for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Sid] == ["DataStoresList", "DynamoDBRead", "DecryptDataStores", "DenyOptedOutStores"],
+      [for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Sid] == ["DataStoresList", "DynamoDBRead", "DecryptDataStores"],
       jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement[2].Condition.StringEquals["kms:ViaService"] == ["dynamodb.us-east-1.amazonaws.com"],
       length(aws_vpc_endpoint.dynamodb) == 1,
       length(aws_db_subnet_group.copies) == 0,
@@ -889,7 +790,7 @@ run "rds_in_own_vpc_without_db_subnets_lists_databases_only" {
 
   assert {
     condition = alltrue([
-      [for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Sid] == ["DataStoresList", "SourceKeyGrant", "SourceKeyDescribe", "DenyOptedOutStores"],
+      [for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Sid] == ["DataStoresList", "SourceKeyGrant", "SourceKeyDescribe"],
       !anytrue([
         for e in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].environment : startswith(e.name, "COLLECTOR_DB_")
       ]),
@@ -1096,7 +997,6 @@ run "rds_only_reads_no_buckets_or_tables" {
       SourceKeyGrant     = ["Allow", "kms:CreateGrant"]
       SourceKeyDescribe  = ["Allow", "kms:DescribeKey"]
       RdsServiceRole     = ["Allow", "iam:CreateServiceLinkedRole"]
-      DenyOptedOutStores = ["Deny", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot"]]
     })
     error_message = "With rds alone, buckets and tables may be neither listed nor read."
   }
@@ -1132,13 +1032,4 @@ run "data_store_types_refuses_none" {
   }
 
   expect_failures = [var.data_store_types]
-}
-
-# A resource's ARN in data_exclusions is known only after apply; the plan must not need it.
-run "an_exclusion_known_only_after_apply_still_plans" {
-  command = plan
-
-  module {
-    source = "./tests/unknown_exclusion"
-  }
 }

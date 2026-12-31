@@ -538,7 +538,6 @@ resource "aws_cloudwatch_event_target" "daily" {
     aws_iam_role_policy.data_plan,
     aws_iam_role_policy.data_task_spokes,
     aws_iam_role_policy.orchestrator_scan,
-    aws_iam_role_policy_attachment.data_exclusions,
     aws_vpc_endpoint.dynamodb,
     aws_db_subnet_group.copies,
     aws_vpc_security_group_ingress_rule.copies,

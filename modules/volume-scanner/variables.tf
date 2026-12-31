@@ -68,7 +68,7 @@ variable "scan_kubernetes_volumes" {
 }
 
 variable "scan_data_stores" {
-  description = "Sample S3 buckets, DynamoDB tables and RDS databases for sensitive data, read only. A database is read from a temporary private copy restored from its latest automated snapshot, deleted after the read. Adds a data task role with a data policy, an orchestrator role, a security group for data tasks, and, as data_store_types chooses, a DB subnet group and security group for the copies (rds) and a DynamoDB gateway endpoint in the module's VPC with a NAT (dynamodb). Stores tagged stream-data-scan = off are skipped."
+  description = "Sample S3 buckets, DynamoDB tables and RDS databases for sensitive data, read only. A database is read from a temporary private copy restored from its latest automated snapshot, deleted after the read. Adds a data task role with a data policy, an orchestrator role, a security group for data tasks, and, as data_store_types chooses, a DB subnet group and security group for the copies (rds) and a DynamoDB gateway endpoint in the module's VPC with a NAT (dynamodb)."
   type        = bool
   default     = false
   nullable    = false
@@ -94,20 +94,6 @@ variable "data_store_types" {
   validation {
     condition     = length(var.data_store_types) > 0 && alltrue([for t in var.data_store_types : contains(["s3", "dynamodb", "rds"], t)])
     error_message = "data_store_types takes one or more of s3, dynamodb and rds."
-  }
-}
-
-variable "data_exclusions" {
-  description = "With scan_data_stores: buckets, tables and databases never to read, by name, wildcard (* or ?), 12-digit account ID or ARN. Denied to the data task role in IAM, so the scanner reports them as unreadable; a wildcard bucket's objects are skipped by the scanner, not IAM. At most 40, each up to 128 characters."
-  type        = list(string)
-  default     = []
-  nullable    = false
-
-  validation {
-    condition = length(var.data_exclusions) <= 40 && alltrue([
-      for e in var.data_exclusions : can(regex("^[A-Za-z0-9_.:/*?+=,@-]{1,128}$", e))
-    ])
-    error_message = "data_exclusions takes at most 40 names, wildcards, account IDs or ARNs of up to 128 characters: letters, digits and _ . : / * ? + = , @ - only."
   }
 }
 
