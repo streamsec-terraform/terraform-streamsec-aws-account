@@ -97,17 +97,17 @@ variable "data_store_types" {
   }
 }
 
-# tflint-ignore: terraform_unused_declarations
 variable "data_exclusions" {
-  description = "No longer used: Stream Security's data settings choose which data stores are read. Kept so existing configurations still plan; must stay empty, and it will be removed in the next major version."
+  description = "With scan_data_stores: buckets, tables and databases never to read, by name, wildcard (* or ?), 12-digit account ID or ARN. A hard deny on the data task role in IAM, on top of Stream Security's data settings, so these stores show as not readable there; a wildcard bucket's objects are left to the bucket deny. At most 40, each up to 128 characters."
   type        = list(string)
   default     = []
   nullable    = false
 
-  # A non-empty list was an IAM deny: refused rather than silently dropped
   validation {
-    condition     = length(var.data_exclusions) == 0
-    error_message = "data_exclusions is no longer used: choose which data stores are read in Stream Security's data settings, with Leave out and Scan only rules."
+    condition = length(var.data_exclusions) <= 40 && alltrue([
+      for e in var.data_exclusions : can(regex("^[A-Za-z0-9_.:/*?+=,@-]{1,128}$", e))
+    ])
+    error_message = "data_exclusions takes at most 40 names, wildcards, account IDs or ARNs of up to 128 characters: letters, digits and _ . : / * ? + = , @ - only."
   }
 }
 
