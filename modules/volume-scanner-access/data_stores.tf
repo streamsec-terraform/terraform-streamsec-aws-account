@@ -12,7 +12,6 @@ locals {
   # The data policy's statements for some types only, by Sid; the rest serve every type.
   data_statement_on = {
     S3Read               = local.scan_s3
-    DenyOptedOutObjects  = local.scan_s3
     DynamoDBRead         = local.scan_dynamodb
     DecryptDataStores    = local.scan_s3 || local.scan_dynamodb
     CopyFromSources      = local.scan_rds
@@ -180,24 +179,6 @@ resource "aws_iam_role_policy" "data_stores" {
           StringLike = { "kms:ViaService" = "rds.*.${local.endpoint_suffix}" }
           Bool       = { "kms:GrantIsForAWSResource" = "true" }
         }
-      },
-      {
-        Sid       = "DenyOptedOutObjects"
-        Effect    = "Deny"
-        Action    = "s3:GetObject"
-        Resource  = "arn:${local.partition}:s3:::*/*"
-        Condition = { StringEqualsIgnoreCase = { "s3:ExistingObjectTag/stream-data-scan" = "off" } }
-      },
-      {
-        Sid    = "DenyOptedOutStores"
-        Effect = "Deny"
-        Action = concat(
-          local.scan_s3 ? ["s3:GetObject", "s3:ListBucket"] : [],
-          local.scan_dynamodb ? ["dynamodb:Scan"] : [],
-          local.scan_rds ? ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CopyDBSnapshot", "rds:CopyDBClusterSnapshot"] : [],
-        )
-        Resource  = "*"
-        Condition = { StringEqualsIgnoreCase = { "aws:ResourceTag/stream-data-scan" = "off" } }
       },
     ] : statement if lookup(local.data_statement_on, statement.Sid, true)]
   })

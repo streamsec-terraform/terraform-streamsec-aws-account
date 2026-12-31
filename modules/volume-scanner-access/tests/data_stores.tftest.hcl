@@ -141,12 +141,7 @@ run "data_stores_on" {
       CopyKeyUse = ["Allow", ["kms:Encrypt", "kms:Decrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*", "kms:DescribeKey"], [
         "arn:aws:kms:*:444455556666:key/*", "arn:aws:kms:*:111122223333:key/*",
       ]]
-      CopyKeyGrant        = ["Allow", "kms:CreateGrant", ["arn:aws:kms:*:444455556666:key/*", "arn:aws:kms:*:111122223333:key/*"]]
-      DenyOptedOutObjects = ["Deny", "s3:GetObject", "arn:aws:s3:::*/*"]
-      DenyOptedOutStores = ["Deny", [
-        "s3:GetObject", "s3:ListBucket", "dynamodb:Scan",
-        "rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CopyDBSnapshot", "rds:CopyDBClusterSnapshot",
-      ], "*"]
+      CopyKeyGrant = ["Allow", "kms:CreateGrant", ["arn:aws:kms:*:444455556666:key/*", "arn:aws:kms:*:111122223333:key/*"]]
     })
     error_message = "The spoke data policy changed."
   }
@@ -169,10 +164,8 @@ run "data_stores_on" {
         StringLike = { "kms:ViaService" = "rds.*.amazonaws.com" }
         Bool       = { "kms:GrantIsForAWSResource" = "true" }
       }
-      DenyOptedOutObjects = { StringEqualsIgnoreCase = { "s3:ExistingObjectTag/stream-data-scan" = "off" } }
-      DenyOptedOutStores  = { StringEqualsIgnoreCase = { "aws:ResourceTag/stream-data-scan" = "off" } }
     })
-    error_message = "This account's buckets only, keys only through S3, DynamoDB and RDS, copies tagged as the scanner's with no other tag, only such copies shared or deleted, keys only of this account and the hub's, and the stream-data-scan = off opt-out."
+    error_message = "This account's buckets only, keys only through S3, DynamoDB and RDS, copies tagged as the scanner's with no other tag, only such copies shared or deleted, and keys only of this account and the hub's."
   }
 
   # Spoke databases are copied only: the scanner's own snapshot copies are the only RDS resources it may change or delete.
@@ -217,9 +210,7 @@ run "without_rds_no_database_grants" {
         "s3:GetBucketLocation", "s3:GetBucketRequestPayment", "s3:GetBucketTagging",
         "s3:GetInventoryConfiguration", "s3:ListBucket", "s3:GetObject",
       ], null]
-      DecryptDataStores   = ["kms:Decrypt", ["s3.*.amazonaws.com"]]
-      DenyOptedOutObjects = ["s3:GetObject", null]
-      DenyOptedOutStores  = [["s3:GetObject", "s3:ListBucket"], null]
+      DecryptDataStores = ["kms:Decrypt", ["s3.*.amazonaws.com"]]
     })
     error_message = "With s3 alone, the spoke data policy may grant nothing for tables or databases."
   }
@@ -242,7 +233,6 @@ run "rds_only_reads_no_buckets_or_tables" {
     condition = alltrue([
       [for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Sid] == [
         "DataStoresList", "CopyFromSources", "CopyToOwnCopies", "ShareAndDeleteCopies", "CheckCopiesSharing", "CopyKeyUse", "CopyKeyGrant",
-        "DenyOptedOutStores",
       ],
       !strcontains(aws_iam_role_policy.data_stores[0].policy, "s3:"),
       !strcontains(aws_iam_role_policy.data_stores[0].policy, "dynamodb:"),

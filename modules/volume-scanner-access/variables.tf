@@ -24,7 +24,7 @@ variable "tags" {
 }
 
 variable "scan_data_stores" {
-  description = "Let the hub's scanner sample this account's S3 buckets, DynamoDB tables and RDS databases for sensitive data, read only. A database is read from a copy of its latest automated snapshot, shared with the hub account only and deleted after the read. Adds a data role, which only the hub's data scanner can assume. Stores tagged stream-data-scan = off are skipped."
+  description = "Let the hub's scanner sample this account's S3 buckets, DynamoDB tables and RDS databases for sensitive data, read only. A database is read from a copy of its latest automated snapshot, shared with the hub account only and deleted after the read. Adds a data role, which only the hub's data scanner can assume."
   type        = bool
   default     = false
   nullable    = false

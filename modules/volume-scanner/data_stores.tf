@@ -11,22 +11,21 @@ locals {
   db_network = local.scan_rds && (var.create_scanner_vpc || length(var.db_subnet_ids) > 0)
   # The data policies' statements for some types only, by Sid; the rest serve every type.
   data_statement_on = {
-    ListBuckets         = local.scan_s3
-    BucketRegions       = local.scan_s3
-    S3Read              = local.scan_s3
-    DenyOptedOutObjects = local.scan_s3
-    ListTables          = local.scan_dynamodb
-    DynamoDBRead        = local.scan_dynamodb
-    DecryptDataStores   = local.scan_s3 || local.scan_dynamodb
-    RestoreCopies       = local.db_network
-    RestoreFromSources  = local.db_network
-    RestoreFromCovered  = local.db_network
-    ChangeOwnCopies     = local.db_network
-    CopyKeyUse          = local.db_network
-    CopyKeyGrant        = local.db_network
-    SourceKeyGrant      = local.scan_rds
-    SourceKeyDescribe   = local.scan_rds
-    RdsServiceRole      = local.db_network
+    ListBuckets        = local.scan_s3
+    BucketRegions      = local.scan_s3
+    S3Read             = local.scan_s3
+    ListTables         = local.scan_dynamodb
+    DynamoDBRead       = local.scan_dynamodb
+    DecryptDataStores  = local.scan_s3 || local.scan_dynamodb
+    RestoreCopies      = local.db_network
+    RestoreFromSources = local.db_network
+    RestoreFromCovered = local.db_network
+    ChangeOwnCopies    = local.db_network
+    CopyKeyUse         = local.db_network
+    CopyKeyGrant       = local.db_network
+    SourceKeyGrant     = local.scan_rds
+    SourceKeyDescribe  = local.scan_rds
+    RdsServiceRole     = local.db_network
   }
 
   # Lower case: RDS stores subnet group names so, and IAM matches ARNs case-sensitively.
@@ -420,26 +419,6 @@ resource "aws_iam_role_policy" "data_stores" {
         Action    = "iam:CreateServiceLinkedRole"
         Resource  = "arn:${local.partition}:iam::${local.account_id}:role/aws-service-role/rds.amazonaws.com/AWSServiceRoleForRDS"
         Condition = { StringEquals = { "iam:AWSServiceName" = "rds.amazonaws.com" } }
-      },
-      # The opt-out tag. A bucket's binds only with S3 ABAC on and a database's only once
-      # copied to its snapshots, so the scanner also skips tagged stores itself.
-      {
-        Sid       = "DenyOptedOutObjects"
-        Effect    = "Deny"
-        Action    = "s3:GetObject"
-        Resource  = "arn:${local.partition}:s3:::*/*"
-        Condition = { StringEqualsIgnoreCase = { "s3:ExistingObjectTag/stream-data-scan" = "off" } }
-      },
-      {
-        Sid    = "DenyOptedOutStores"
-        Effect = "Deny"
-        Action = concat(
-          local.scan_s3 ? ["s3:GetObject", "s3:ListBucket"] : [],
-          local.scan_dynamodb ? ["dynamodb:Scan"] : [],
-          local.scan_rds ? ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot"] : [],
-        )
-        Resource  = "*"
-        Condition = { StringEqualsIgnoreCase = { "aws:ResourceTag/stream-data-scan" = "off" } }
       },
     ] : statement if lookup(local.data_statement_on, statement.Sid, true)]
   })

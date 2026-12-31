@@ -266,22 +266,17 @@ run "data_stores_on" {
         "s3:GetBucketLocation", "s3:GetBucketRequestPayment", "s3:GetBucketTagging",
         "s3:GetInventoryConfiguration", "s3:ListBucket", "s3:GetObject",
       ]]
-      DynamoDBRead        = ["Allow", ["dynamodb:DescribeTable", "dynamodb:ListTagsOfResource", "dynamodb:Scan"]]
-      DecryptDataStores   = ["Allow", "kms:Decrypt"]
-      RestoreCopies       = ["Allow", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CreateDBInstance", "rds:AddTagsToResource"]]
-      RestoreFromSources  = ["Allow", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CreateDBInstance"]]
-      RestoreFromCovered  = ["Allow", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot"]]
-      ChangeOwnCopies     = ["Allow", ["rds:ModifyDBInstance", "rds:ModifyDBCluster", "rds:DeleteDBInstance", "rds:DeleteDBCluster"]]
-      CopyKeyUse          = ["Allow", ["kms:Decrypt", "kms:DescribeKey", "kms:Encrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*"]]
-      CopyKeyGrant        = ["Allow", "kms:CreateGrant"]
-      SourceKeyGrant      = ["Allow", "kms:CreateGrant"]
-      SourceKeyDescribe   = ["Allow", "kms:DescribeKey"]
-      RdsServiceRole      = ["Allow", "iam:CreateServiceLinkedRole"]
-      DenyOptedOutObjects = ["Deny", "s3:GetObject"]
-      DenyOptedOutStores = ["Deny", [
-        "s3:GetObject", "s3:ListBucket", "dynamodb:Scan",
-        "rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot",
-      ]]
+      DynamoDBRead       = ["Allow", ["dynamodb:DescribeTable", "dynamodb:ListTagsOfResource", "dynamodb:Scan"]]
+      DecryptDataStores  = ["Allow", "kms:Decrypt"]
+      RestoreCopies      = ["Allow", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CreateDBInstance", "rds:AddTagsToResource"]]
+      RestoreFromSources = ["Allow", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "rds:CreateDBInstance"]]
+      RestoreFromCovered = ["Allow", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot"]]
+      ChangeOwnCopies    = ["Allow", ["rds:ModifyDBInstance", "rds:ModifyDBCluster", "rds:DeleteDBInstance", "rds:DeleteDBCluster"]]
+      CopyKeyUse         = ["Allow", ["kms:Decrypt", "kms:DescribeKey", "kms:Encrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*"]]
+      CopyKeyGrant       = ["Allow", "kms:CreateGrant"]
+      SourceKeyGrant     = ["Allow", "kms:CreateGrant"]
+      SourceKeyDescribe  = ["Allow", "kms:DescribeKey"]
+      RdsServiceRole     = ["Allow", "iam:CreateServiceLinkedRole"]
     })
     error_message = "The data policy's statements changed."
   }
@@ -321,14 +316,8 @@ run "data_stores_on" {
   }
 
   assert {
-    condition = jsonencode({
-      for statement in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement :
-      statement.Sid => statement.Condition if statement.Effect == "Deny"
-      }) == jsonencode({
-      DenyOptedOutObjects = { StringEqualsIgnoreCase = { "s3:ExistingObjectTag/stream-data-scan" = "off" } }
-      DenyOptedOutStores  = { StringEqualsIgnoreCase = { "aws:ResourceTag/stream-data-scan" = "off" } }
-    })
-    error_message = "The opt-out tag is stream-data-scan = off, on objects and on stores."
+    condition     = !strcontains(aws_iam_role_policy.data_stores[0].policy, "stream-data-scan")
+    error_message = "No store is denied by tag: Stream Security's data settings choose what is read."
   }
 
   assert {
@@ -772,10 +761,8 @@ run "without_rds_no_copies_network_and_no_database_grants" {
         "s3:GetBucketLocation", "s3:GetBucketRequestPayment", "s3:GetBucketTagging",
         "s3:GetInventoryConfiguration", "s3:ListBucket", "s3:GetObject",
       ]]
-      DynamoDBRead        = ["Allow", ["dynamodb:DescribeTable", "dynamodb:ListTagsOfResource", "dynamodb:Scan"]]
-      DecryptDataStores   = ["Allow", "kms:Decrypt"]
-      DenyOptedOutObjects = ["Deny", "s3:GetObject"]
-      DenyOptedOutStores  = ["Deny", ["s3:GetObject", "s3:ListBucket", "dynamodb:Scan"]]
+      DynamoDBRead      = ["Allow", ["dynamodb:DescribeTable", "dynamodb:ListTagsOfResource", "dynamodb:Scan"]]
+      DecryptDataStores = ["Allow", "kms:Decrypt"]
     })
     error_message = "Without rds, the data policy may grant nothing for databases."
   }
@@ -808,11 +795,10 @@ run "s3_only_reads_no_tables" {
     condition = jsonencode({
       for statement in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement :
       statement.Sid => [statement.Action, try(statement.Condition.StringEquals["kms:ViaService"], null)]
-      if contains(["DataStoresList", "DecryptDataStores", "DynamoDBRead", "DenyOptedOutStores"], statement.Sid)
+      if contains(["DataStoresList", "DecryptDataStores", "DynamoDBRead"], statement.Sid)
       }) == jsonencode({
-      DataStoresList     = [["s3:ListAllMyBuckets"], null]
-      DecryptDataStores  = ["kms:Decrypt", ["s3.us-east-1.amazonaws.com"]]
-      DenyOptedOutStores = [["s3:GetObject", "s3:ListBucket"], null]
+      DataStoresList    = [["s3:ListAllMyBuckets"], null]
+      DecryptDataStores = ["kms:Decrypt", ["s3.us-east-1.amazonaws.com"]]
     })
     error_message = "With s3 alone, tables may be neither listed, read nor decrypted."
   }
@@ -852,7 +838,7 @@ run "dynamodb_only_reads_no_buckets" {
   assert {
     condition = alltrue([
       [for s in jsondecode(aws_iam_role_policy.data_plan[0].policy).Statement : s.Sid] == ["ListTables"],
-      [for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Sid] == ["DataStoresList", "DynamoDBRead", "DecryptDataStores", "DenyOptedOutStores"],
+      [for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Sid] == ["DataStoresList", "DynamoDBRead", "DecryptDataStores"],
       jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement[2].Condition.StringEquals["kms:ViaService"] == ["dynamodb.us-east-1.amazonaws.com"],
       length(aws_vpc_endpoint.dynamodb) == 1,
       length(aws_db_subnet_group.copies) == 0,
@@ -889,7 +875,7 @@ run "rds_in_own_vpc_without_db_subnets_lists_databases_only" {
 
   assert {
     condition = alltrue([
-      [for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Sid] == ["DataStoresList", "SourceKeyGrant", "SourceKeyDescribe", "DenyOptedOutStores"],
+      [for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Sid] == ["DataStoresList", "SourceKeyGrant", "SourceKeyDescribe"],
       !anytrue([
         for e in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].environment : startswith(e.name, "COLLECTOR_DB_")
       ]),
@@ -1096,7 +1082,6 @@ run "rds_only_reads_no_buckets_or_tables" {
       SourceKeyGrant     = ["Allow", "kms:CreateGrant"]
       SourceKeyDescribe  = ["Allow", "kms:DescribeKey"]
       RdsServiceRole     = ["Allow", "iam:CreateServiceLinkedRole"]
-      DenyOptedOutStores = ["Deny", ["rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot"]]
     })
     error_message = "With rds alone, buckets and tables may be neither listed nor read."
   }
