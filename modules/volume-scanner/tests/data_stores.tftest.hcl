@@ -1033,3 +1033,15 @@ run "data_store_types_refuses_none" {
 
   expect_failures = [var.data_store_types]
 }
+
+# data_exclusions is retired: a list that was an IAM deny is refused, not dropped.
+run "data_exclusions_are_refused" {
+  command = plan
+
+  variables {
+    scan_data_stores = true
+    data_exclusions  = ["prod"]
+  }
+
+  expect_failures = [var.data_exclusions]
+}

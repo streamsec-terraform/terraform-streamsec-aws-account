@@ -97,6 +97,20 @@ variable "data_store_types" {
   }
 }
 
+# tflint-ignore: terraform_unused_declarations
+variable "data_exclusions" {
+  description = "No longer used: Stream Security's data settings choose which data stores are read. Kept so existing configurations still plan; must stay empty, and it will be removed in the next major version."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  # A non-empty list was an IAM deny: refused rather than silently dropped
+  validation {
+    condition     = length(var.data_exclusions) == 0
+    error_message = "data_exclusions is no longer used: choose which data stores are read in Stream Security's data settings, with Leave out and Scan only rules."
+  }
+}
+
 variable "scan_images_at_rest" {
   description = "Lets the scanner read any EBS snapshot this account can access, not only the ones it creates, so it can scan the disks of your AMIs. That includes your backup snapshots (AWS Backup, Data Lifecycle Manager and manual ones). It changes or deletes only snapshots carrying its own tag, Purpose=ebs-package-collector. False keeps it to those, and AMIs aren't scanned."
   type        = bool
