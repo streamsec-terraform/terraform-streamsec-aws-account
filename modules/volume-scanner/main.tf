@@ -333,8 +333,6 @@ locals {
       { name = "COLLECTOR_SCAN_SECRETS", value = tostring(var.scan_secrets) },
       { name = "COLLECTOR_SCAN_DATA_VOLUMES", value = tostring(var.scan_data_volumes) },
       { name = "COLLECTOR_SCAN_KUBERNETES_VOLUMES", value = tostring(var.scan_kubernetes_volumes) },
-      { name = "COLLECTOR_SCAN_STOPPED_VMS", value = tostring(var.scan_stopped_vms) },
-      { name = "COLLECTOR_STOPPED_VM_SCAN_DAY", value = var.stopped_vm_scan_day },
       # The task role may tag its snapshots scanned (MarkScannedSnapshots).
       { name = "COLLECTOR_MARK_SCANNED", value = "true" },
       # Normalized, not raw: the scanner's comma split would otherwise see " ecs".

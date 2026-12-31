@@ -67,8 +67,6 @@ run "container_environment_matches_the_cloudformation_defaults" {
         "COLLECTOR_SCAN_SECRETS=false",
         "COLLECTOR_SCAN_DATA_VOLUMES=true",
         "COLLECTOR_SCAN_KUBERNETES_VOLUMES=false",
-        "COLLECTOR_SCAN_STOPPED_VMS=false",
-        "COLLECTOR_STOPPED_VM_SCAN_DAY=Sunday",
         "COLLECTOR_MARK_SCANNED=true",
         "COLLECTOR_WORKLOAD_KINDS=lambda,ecs",
         "COLLECTOR_WORKLOAD_ONLY=false",
@@ -158,8 +156,6 @@ run "feature_toggles_reach_the_container" {
         "COLLECTOR_SCAN_LANGUAGE_PACKAGES=false",
         "COLLECTOR_SCAN_DATA_VOLUMES=false",
         "COLLECTOR_SCAN_KUBERNETES_VOLUMES=true",
-        "COLLECTOR_SCAN_STOPPED_VMS=true",
-        "COLLECTOR_STOPPED_VM_SCAN_DAY=Wednesday",
         "COLLECTOR_WORKLOAD_KINDS=",
         "COLLECTOR_SHARD_SIZE=250",
       "COLLECTOR_MAX_CONCURRENT_SHARDS=25"] :
@@ -167,17 +163,11 @@ run "feature_toggles_reach_the_container" {
     ])
     error_message = "Scanner toggles and scaling knobs must reach the container environment."
   }
-}
 
-# The scanner would fall back to Sunday on a name it can't read.
-run "stopped_vm_scan_day_rejects_a_non_weekday" {
-  command = plan
-
-  variables {
-    stopped_vm_scan_day = "Funday"
+  assert {
+    condition     = length([for e in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].environment : e.name if strcontains(e.name, "STOPPED_VM")]) == 0
+    error_message = "The stopped-VM inputs are no longer used and must not reach the scanner."
   }
-
-  expect_failures = [var.stopped_vm_scan_day]
 }
 
 # Both task roles get it from the one container definition.
@@ -1339,4 +1329,13 @@ run "rate_schedule_is_rejected" {
   }
 
   expect_failures = [var.schedule_expression]
+}
+
+# No longer used: a value the old validation rejected still plans.
+run "stopped_vm_scan_day_accepts_any_value" {
+  command = plan
+
+  variables {
+    stopped_vm_scan_day = "Funday"
+  }
 }
