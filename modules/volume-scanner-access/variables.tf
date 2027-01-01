@@ -31,13 +31,13 @@ variable "scan_data_stores" {
 }
 
 variable "data_store_types" {
-  description = "With scan_data_stores: the store types the hub may read in this account, of s3, dynamodb and rds. Only their permissions are granted. Keep them the same as the hub's: the hub's data_store_types decides what is scanned, and a type left out here shows as unreadable."
+  description = "With scan_data_stores: the store types the hub may read in this account, of s3, dynamodb, rds and kinesis (not in the default). Only their permissions are granted. Keep them the same as the hub's: the hub's data_store_types decides what is scanned, and a type left out here shows as unreadable."
   type        = set(string)
   default     = ["s3", "dynamodb", "rds"]
   nullable    = false
 
   validation {
-    condition     = length(var.data_store_types) > 0 && alltrue([for t in var.data_store_types : contains(["s3", "dynamodb", "rds"], t)])
-    error_message = "data_store_types takes one or more of s3, dynamodb and rds."
+    condition     = length(var.data_store_types) > 0 && alltrue([for t in var.data_store_types : contains(["s3", "dynamodb", "rds", "kinesis"], t)])
+    error_message = "data_store_types takes one or more of s3, dynamodb, rds and kinesis."
   }
 }

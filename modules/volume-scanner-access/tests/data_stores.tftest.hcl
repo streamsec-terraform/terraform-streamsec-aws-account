@@ -221,6 +221,48 @@ run "without_rds_no_database_grants" {
   }
 }
 
+run "kinesis_reads_this_accounts_streams_only" {
+  command = plan
+
+  variables {
+    scan_data_stores = true
+    data_store_types = ["kinesis"]
+  }
+
+  assert {
+    condition = jsonencode({
+      for statement in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement :
+      statement.Sid => [statement.Action, statement.Resource, try(statement.Condition.StringLike["kms:ViaService"], null)]
+      }) == jsonencode({
+      DataStoresList = [["kinesis:ListStreams"], "*", null]
+      KinesisRead = [
+        ["kinesis:DescribeStreamSummary", "kinesis:ListTagsForStream", "kinesis:ListShards", "kinesis:GetShardIterator", "kinesis:GetRecords"],
+        "arn:aws:kinesis:*:444455556666:stream/*", null,
+      ]
+      DecryptDataStores = ["kms:Decrypt", "*", ["kinesis.*.amazonaws.com"]]
+    })
+    error_message = "With kinesis alone, the spoke data policy may list and read this account's streams, decrypt only through Kinesis, and grant nothing else."
+  }
+
+  assert {
+    condition     = streamsec_aws_scanner_access_ack.this.data_store_types == toset(["kinesis"])
+    error_message = "The acknowledgement must report kinesis when it is chosen."
+  }
+}
+
+run "the_default_types_grant_no_streams" {
+  command = plan
+
+  variables {
+    scan_data_stores = true
+  }
+
+  assert {
+    condition     = !strcontains(aws_iam_role_policy.data_stores[0].policy, "kinesis")
+    error_message = "Kinesis is read only when chosen, so a default install's policy stays as it was."
+  }
+}
+
 run "rds_only_reads_no_buckets_or_tables" {
   command = plan
 

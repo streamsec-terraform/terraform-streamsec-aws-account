@@ -1097,6 +1097,117 @@ run "rds_only_reads_no_buckets_or_tables" {
   }
 }
 
+run "kinesis_alone_reads_streams_only" {
+  command = plan
+
+  variables {
+    scan_data_stores = true
+    data_store_types = ["kinesis"]
+  }
+
+  assert {
+    condition = jsonencode({
+      for statement in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement :
+      statement.Sid => [statement.Action, statement.Resource, try(statement.Condition.StringEquals["kms:ViaService"], null)]
+      }) == jsonencode({
+      DataStoresList = [["kinesis:ListStreams"], "*", null]
+      KinesisRead = [
+        ["kinesis:DescribeStreamSummary", "kinesis:ListTagsForStream", "kinesis:ListShards", "kinesis:GetShardIterator", "kinesis:GetRecords"],
+        "arn:aws:kinesis:us-east-1:111111111111:stream/*", null,
+      ]
+      DecryptDataStores = ["kms:Decrypt", "*", ["kinesis.us-east-1.amazonaws.com"]]
+    })
+    error_message = "With kinesis alone, the data task role may list and read this Region's streams in this account, decrypt only through Kinesis, and nothing else."
+  }
+
+  assert {
+    condition = alltrue([
+      [for s in jsondecode(aws_iam_role_policy.data_plan[0].policy).Statement : s.Sid] == ["ListStreams"],
+      length(aws_vpc_endpoint.dynamodb) == 0,
+      length(aws_db_subnet_group.copies) == 0,
+      length(aws_kms_key.copies) == 0,
+    ])
+    error_message = "With kinesis alone, the orchestrator may only list streams, and no endpoint, copies network or key is added."
+  }
+}
+
+run "kinesis_with_the_default_types" {
+  command = apply
+
+  variables {
+    scan_data_stores = true
+    data_store_types = ["s3", "dynamodb", "rds", "kinesis"]
+  }
+
+  assert {
+    condition = alltrue([
+      streamsec_aws_volume_scanner_ack.this.data_store_types == toset(["s3", "dynamodb", "rds", "kinesis"]),
+      [for s in jsondecode(aws_iam_role_policy.data_plan[0].policy).Statement : s.Sid] == ["ListBuckets", "ListTables", "ListStreams", "BucketRegions"],
+      contains([for s in jsondecode(aws_iam_role_policy.data_stores[0].policy).Statement : s.Sid], "KinesisRead"),
+    ])
+    error_message = "Kinesis adds its grants beside the other types', and the acknowledgement reports all four."
+  }
+}
+
+run "the_default_types_grant_no_streams" {
+  command = plan
+
+  variables {
+    scan_data_stores = true
+    data_exclusions  = ["prod", "123456789012"]
+  }
+
+  assert {
+    condition = alltrue([
+      !strcontains(aws_iam_role_policy.data_stores[0].policy, "kinesis"),
+      !strcontains(aws_iam_role_policy.data_plan[0].policy, "kinesis"),
+      !strcontains(aws_iam_policy.data_exclusions[0].policy, "kinesis"),
+    ])
+    error_message = "Kinesis is read only when chosen, so a default install's policies stay as they were."
+  }
+}
+
+run "data_exclusions_with_kinesis_deny_streams" {
+  command = plan
+
+  variables {
+    scan_data_stores = true
+    data_store_types = ["s3", "kinesis"]
+    data_exclusions  = ["*logs*", "123456789012", "arn:aws:kinesis:us-east-1:111111111111:stream/orders"]
+  }
+
+  assert {
+    condition = [
+      for s in jsondecode(aws_iam_policy.data_exclusions[0].policy).Statement : [s.Action, s.Resource] if s.Sid == "DenyExcludedStreams"
+      ] == [[
+        ["kinesis:GetRecords", "kinesis:GetShardIterator", "kinesis:DescribeStreamSummary"],
+        ["arn:aws:kinesis:*:*:stream/*logs*", "arn:aws:kinesis:*:123456789012:*", "arn:aws:kinesis:us-east-1:111111111111:stream/orders"],
+    ]]
+    error_message = "With kinesis chosen, a name denies that stream, an account its streams, and a stream ARN that stream."
+  }
+
+  assert {
+    condition     = !contains(flatten([for s in jsondecode(aws_iam_policy.data_exclusions[0].policy).Statement : s.Resource if s.Sid == "DenyExcludedArns"]), "arn:aws:kinesis:us-east-1:111111111111:stream/orders")
+    error_message = "A stream ARN is denied as a stream, not among the other ARNs."
+  }
+}
+
+run "data_exclusions_with_kinesis_fit_their_policies" {
+  command = plan
+
+  variables {
+    scan_data_stores = true
+    data_store_types = ["s3", "dynamodb", "rds", "kinesis"]
+    data_exclusions  = [for i in range(40) : format("%03d%s", i, join("", [for j in range(125) : "a"]))]
+  }
+
+  assert {
+    # Six values an entry with kinesis; IAM counts aws-us-gov, 7 characters longer, in each.
+    condition     = alltrue([for p in aws_iam_policy.data_exclusions : length(p.policy) + 7 * 30 <= 6144]) && length(aws_iam_policy.data_exclusions) <= 8
+    error_message = "With kinesis, every exclusion policy must still fit a managed policy."
+  }
+}
+
 run "data_store_types_refuses_an_unknown_type" {
   command = plan
 

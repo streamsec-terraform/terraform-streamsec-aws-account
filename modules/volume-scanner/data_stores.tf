@@ -7,6 +7,7 @@ locals {
   scan_s3       = var.scan_data_stores && contains(var.data_store_types, "s3")
   scan_dynamodb = var.scan_data_stores && contains(var.data_store_types, "dynamodb")
   scan_rds      = var.scan_data_stores && contains(var.data_store_types, "rds")
+  scan_kinesis  = var.scan_data_stores && contains(var.data_store_types, "kinesis")
   # Copies need a DB subnet group: the module's VPC makes one, your own VPC needs db_subnet_ids.
   db_network = local.scan_rds && (var.create_scanner_vpc || length(var.db_subnet_ids) > 0)
   # The data policies' statements for some types only, by Sid; the rest serve every type.
@@ -16,7 +17,9 @@ locals {
     S3Read             = local.scan_s3
     ListTables         = local.scan_dynamodb
     DynamoDBRead       = local.scan_dynamodb
-    DecryptDataStores  = local.scan_s3 || local.scan_dynamodb
+    ListStreams        = local.scan_kinesis
+    KinesisRead        = local.scan_kinesis
+    DecryptDataStores  = local.scan_s3 || local.scan_dynamodb || local.scan_kinesis
     RestoreCopies      = local.db_network
     RestoreFromSources = local.db_network
     RestoreFromCovered = local.db_network
@@ -139,8 +142,14 @@ locals {
         x.short_arns,
         [
           for a in x.arns : a.arn
-          if !contains(["s3", "dynamodb"], a.service) && !(a.service == "rds" && can(regex("^(db|cluster):.+$", a.resource)))
+          if !contains(["s3", "dynamodb", "kinesis"], a.service) && !(a.service == "rds" && can(regex("^(db|cluster):.+$", a.resource)))
         ],
+      )
+      # With kinesis chosen, a name is also a stream's and an account's streams are denied too.
+      DenyExcludedStreams = concat(
+        [for n in x.names : "arn:${local.partition}:kinesis:*:*:stream/${n}" if local.scan_kinesis],
+        [for id in x.accounts : "arn:${local.partition}:kinesis:*:${id}:*" if local.scan_kinesis],
+        [for a in x.arns : a.arn if a.service == "kinesis"],
       )
     }
   ]
@@ -152,9 +161,10 @@ locals {
     DenyExcludedAccountBuckets = ["s3:ListBucket", "s3:GetBucket*", "s3:GetInventoryConfiguration", "s3:GetObject"]
     DenyExcludedAccounts       = ["dynamodb:Scan", "dynamodb:DescribeTable", "rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "sts:AssumeRole"]
     DenyExcludedArns           = ["s3:ListBucket", "s3:GetObject", "dynamodb:Scan", "rds:RestoreDBInstanceFromDBSnapshot", "rds:RestoreDBClusterFromSnapshot", "sts:AssumeRole"]
+    DenyExcludedStreams        = ["kinesis:GetRecords", "kinesis:GetShardIterator", "kinesis:DescribeStreamSummary"]
   }
-  # Five entries a policy: each makes at most five values, and 25 of up to 128 characters plus
-  # their ARN fit a managed policy's 6,144.
+  # Five entries a policy: each makes at most six values (five without kinesis), and 30 of up to
+  # 128 characters plus their ARN fit a managed policy's 6,144.
   exclusion_entries_per_policy = 5
   # A condition can't be null in IAM, so the account statement is built apart.
   exclusion_policies = [
@@ -233,9 +243,9 @@ resource "aws_iam_role_policy" "data_task_spokes" {
   })
 }
 
-# The orchestrator only plans: which buckets and tables, in which Region.
+# The orchestrator only plans: which buckets, tables and streams, in which Region.
 resource "aws_iam_role_policy" "data_plan" {
-  count = local.scan_s3 || local.scan_dynamodb ? 1 : 0
+  count = local.scan_s3 || local.scan_dynamodb || local.scan_kinesis ? 1 : 0
 
   name = "StreamScannerDataPlan"
   role = aws_iam_role.orchestrator[0].id
@@ -253,6 +263,12 @@ resource "aws_iam_role_policy" "data_plan" {
         Sid      = "ListTables"
         Effect   = "Allow"
         Action   = "dynamodb:ListTables"
+        Resource = "*"
+      },
+      {
+        Sid      = "ListStreams"
+        Effect   = "Allow"
+        Action   = "kinesis:ListStreams"
         Resource = "*"
       },
       {
@@ -282,6 +298,7 @@ resource "aws_iam_role_policy" "data_stores" {
         Action = concat(
           local.scan_s3 ? ["s3:ListAllMyBuckets"] : [],
           local.scan_dynamodb ? ["dynamodb:ListTables"] : [],
+          local.scan_kinesis ? ["kinesis:ListStreams"] : [],
           local.scan_rds ? [
             "rds:DescribeDBInstances",
             "rds:DescribeDBClusters",
@@ -317,7 +334,14 @@ resource "aws_iam_role_policy" "data_stores" {
         Action   = ["dynamodb:DescribeTable", "dynamodb:ListTagsOfResource", "dynamodb:Scan"]
         Resource = "arn:${local.partition}:dynamodb:${local.region}:${local.account_id}:table/*"
       },
-      # Objects and tables on customer keys, only through those two services.
+      # Records from a recent window; no consumer's position moves.
+      {
+        Sid      = "KinesisRead"
+        Effect   = "Allow"
+        Action   = ["kinesis:DescribeStreamSummary", "kinesis:ListTagsForStream", "kinesis:ListShards", "kinesis:GetShardIterator", "kinesis:GetRecords"]
+        Resource = "arn:${local.partition}:kinesis:${local.region}:${local.account_id}:stream/*"
+      },
+      # Objects, tables and records on customer keys, only through those services.
       {
         Sid      = "DecryptDataStores"
         Effect   = "Allow"
@@ -327,6 +351,7 @@ resource "aws_iam_role_policy" "data_stores" {
           StringEquals = { "kms:ViaService" = concat(
             local.scan_s3 ? ["s3.${local.region}.${local.kms_endpoint_suffix}"] : [],
             local.scan_dynamodb ? ["dynamodb.${local.region}.${local.kms_endpoint_suffix}"] : [],
+            local.scan_kinesis ? ["kinesis.${local.region}.${local.kms_endpoint_suffix}"] : [],
           ) }
         }
       },
