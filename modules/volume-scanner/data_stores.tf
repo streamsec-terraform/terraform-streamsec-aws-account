@@ -142,14 +142,14 @@ locals {
         x.short_arns,
         [
           for a in x.arns : a.arn
-          if !contains(["s3", "dynamodb", "kinesis"], a.service) && !(a.service == "rds" && can(regex("^(db|cluster):.+$", a.resource)))
+          if !contains(["s3", "dynamodb"], a.service) && !(a.service == "kinesis" && local.scan_kinesis) && !(a.service == "rds" && can(regex("^(db|cluster):.+$", a.resource)))
         ],
       )
-      # With kinesis chosen, a name is also a stream's and an account's streams are denied too.
+      # With kinesis chosen, a name, an account or a stream ARN also denies streams; without it, nothing changes.
       DenyExcludedStreams = concat(
         [for n in x.names : "arn:${local.partition}:kinesis:*:*:stream/${n}" if local.scan_kinesis],
         [for id in x.accounts : "arn:${local.partition}:kinesis:*:${id}:*" if local.scan_kinesis],
-        [for a in x.arns : a.arn if a.service == "kinesis"],
+        [for a in x.arns : a.arn if a.service == "kinesis" && local.scan_kinesis],
       )
     }
   ]

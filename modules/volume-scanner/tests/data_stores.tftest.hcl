@@ -1154,16 +1154,17 @@ run "the_default_types_grant_no_streams" {
 
   variables {
     scan_data_stores = true
-    data_exclusions  = ["prod", "123456789012"]
+    data_exclusions  = ["prod", "123456789012", "arn:aws:kinesis:us-east-1:111111111111:stream/orders"]
   }
 
   assert {
     condition = alltrue([
       !strcontains(aws_iam_role_policy.data_stores[0].policy, "kinesis"),
       !strcontains(aws_iam_role_policy.data_plan[0].policy, "kinesis"),
-      !strcontains(aws_iam_policy.data_exclusions[0].policy, "kinesis"),
+      !contains([for s in jsondecode(aws_iam_policy.data_exclusions[0].policy).Statement : s.Sid], "DenyExcludedStreams"),
+      contains(flatten([for s in jsondecode(aws_iam_policy.data_exclusions[0].policy).Statement : s.Resource if s.Sid == "DenyExcludedArns"]), "arn:aws:kinesis:us-east-1:111111111111:stream/orders"),
     ])
-    error_message = "Kinesis is read only when chosen, so a default install's policies stay as they were."
+    error_message = "Kinesis is read only when chosen, so a default install's policies, exclusions included, stay as they were."
   }
 }
 
@@ -1203,7 +1204,7 @@ run "data_exclusions_with_kinesis_fit_their_policies" {
 
   assert {
     # Six values an entry with kinesis; IAM counts aws-us-gov, 7 characters longer, in each.
-    condition     = alltrue([for p in aws_iam_policy.data_exclusions : length(p.policy) + 7 * 30 <= 6144]) && length(aws_iam_policy.data_exclusions) <= 8
+    condition     = alltrue([for p in aws_iam_policy.data_exclusions : length(p.policy) + 7 * 30 <= 6144]) && length(aws_iam_policy.data_exclusions) == 8
     error_message = "With kinesis, every exclusion policy must still fit a managed policy."
   }
 }
