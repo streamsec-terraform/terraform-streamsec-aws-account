@@ -68,7 +68,7 @@ variable "scan_kubernetes_volumes" {
 }
 
 variable "scan_data_stores" {
-  description = "Sample S3 buckets, DynamoDB tables and RDS databases for sensitive data, read only. A database is read from a temporary private copy restored from its latest automated snapshot, deleted after the read. Adds a data task role with a data policy, an orchestrator role, a security group for data tasks, and, as data_store_types chooses, a DB subnet group and security group for the copies (rds) and a DynamoDB gateway endpoint in the module's VPC with a NAT (dynamodb)."
+  description = "Sample S3 buckets, DynamoDB tables, RDS databases and, if chosen, Kinesis data streams for sensitive data, read only. A stream is read from a recent window without moving any consumer's position. A database is read from a temporary private copy restored from its latest automated snapshot, deleted after the read. Adds a data task role with a data policy, an orchestrator role, a security group for data tasks, and, as data_store_types chooses, a DB subnet group and security group for the copies (rds) and a DynamoDB gateway endpoint in the module's VPC with a NAT (dynamodb)."
   type        = bool
   default     = false
   nullable    = false
@@ -86,19 +86,19 @@ variable "covered_accounts_org_id" {
 }
 
 variable "data_store_types" {
-  description = "With scan_data_stores: the store types to read, of s3, dynamodb and rds. Only their permissions are granted; the copies' subnets, DB subnet group and security group are created only with rds, and the DynamoDB endpoint only with dynamodb."
+  description = "With scan_data_stores: the store types to read, of s3, dynamodb, rds and kinesis (not in the default). Only their permissions are granted; the copies' subnets, DB subnet group and security group are created only with rds, and the DynamoDB endpoint only with dynamodb."
   type        = set(string)
   default     = ["s3", "dynamodb", "rds"]
   nullable    = false
 
   validation {
-    condition     = length(var.data_store_types) > 0 && alltrue([for t in var.data_store_types : contains(["s3", "dynamodb", "rds"], t)])
-    error_message = "data_store_types takes one or more of s3, dynamodb and rds."
+    condition     = length(var.data_store_types) > 0 && alltrue([for t in var.data_store_types : contains(["s3", "dynamodb", "rds", "kinesis"], t)])
+    error_message = "data_store_types takes one or more of s3, dynamodb, rds and kinesis."
   }
 }
 
 variable "data_exclusions" {
-  description = "With scan_data_stores: buckets, tables and databases never to read, by name, wildcard (* or ?), 12-digit account ID or ARN. A hard deny on the data task role in IAM, on top of Stream Security's data settings, so these stores show as not readable there; a wildcard bucket's objects are left to the bucket deny. At most 40, each up to 128 characters."
+  description = "With scan_data_stores: buckets, tables, databases and, with kinesis, streams never to read, by name, wildcard (* or ?), 12-digit account ID or ARN. A hard deny on the data task role in IAM, on top of Stream Security's data settings, so these stores show as not readable there; a wildcard bucket's objects are left to the bucket deny. At most 40, each up to 128 characters."
   type        = list(string)
   default     = []
   nullable    = false

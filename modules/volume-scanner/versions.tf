@@ -4,7 +4,7 @@ terraform {
   required_providers {
     streamsec = {
       source  = "streamsec-terraform/streamsec"
-      version = ">= 1.17.0" # streamsec_aws_volume_scanner_ack's scan_data_stores and data_store_types
+      version = ">= 1.18.0" # streamsec_aws_volume_scanner_ack's data_store_types with kinesis
     }
     aws = {
       source  = "hashicorp/aws"

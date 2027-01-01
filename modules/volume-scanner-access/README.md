@@ -39,7 +39,7 @@ module "scanner_access" {
 
 ## Data stores (off by default)
 
-`scan_data_stores = true` lets the hub's scanner sample this account's S3 buckets, DynamoDB tables and RDS databases, read only, as it does [in its own account](../volume-scanner/README.md#data-stores-off-by-default). The module adds the role `StreamScannerSpokeDataRole` with the inline policy `StreamScannerDataStores`; only the hub's data task role can assume it, so the hub's other scanner tasks can't read data. `data_store_types` limits it to the chosen types; keep them the same as the hub's, whose types decide what is scanned (a type left out here shows as unreadable). With `rds`, the role copies a database's latest automated snapshot under the hub's KMS key, shares the copy with the hub account only, where the hub restores and reads it, and deletes the copy after the read. An unencrypted Aurora cluster snapshot stays unencrypted when copied, so its copy is shared with the hub unencrypted. It can share or delete only snapshots it named in the scanner's form and tagged `streamsec:scanner-copy` = `true`, and uses only this account's and the hub account's KMS keys, only through RDS; it changes no database or other snapshot. The hub needs `rds` in its own `data_store_types` and a DB subnet group for the copies. The access acknowledgement reports the data role and its types to Stream Security; a type removed from `data_store_types` may show as unreadable until the apply finishes. It needs the `streamsec` provider 1.17.0 or later, which the module now requires with or without data stores: run `terraform init -upgrade`.
+`scan_data_stores = true` lets the hub's scanner sample this account's S3 buckets, DynamoDB tables, RDS databases and, if chosen, Kinesis data streams, read only, as it does [in its own account](../volume-scanner/README.md#data-stores-off-by-default). The module adds the role `StreamScannerSpokeDataRole` with the inline policy `StreamScannerDataStores`; only the hub's data task role can assume it, so the hub's other scanner tasks can't read data. `data_store_types` limits it to the chosen types; keep them the same as the hub's, whose types decide what is scanned (a type left out here shows as unreadable). With `rds`, the role copies a database's latest automated snapshot under the hub's KMS key, shares the copy with the hub account only, where the hub restores and reads it, and deletes the copy after the read. An unencrypted Aurora cluster snapshot stays unencrypted when copied, so its copy is shared with the hub unencrypted. It can share or delete only snapshots it named in the scanner's form and tagged `streamsec:scanner-copy` = `true`, and uses only this account's and the hub account's KMS keys, only through RDS; it changes no database or other snapshot. The hub needs `rds` in its own `data_store_types` and a DB subnet group for the copies. The access acknowledgement reports the data role and its types to Stream Security; a type removed from `data_store_types` may show as unreadable until the apply finishes. It needs the `streamsec` provider 1.18.0 or later, which accepts `kinesis` among the store types and which the module now requires with or without data stores: run `terraform init -upgrade`.
 
 <!-- BEGIN_TF_DOCS -->
 ## Requirements
@@ -48,14 +48,14 @@ module "scanner_access" {
 |------|---------|
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.3 |
 | <a name="requirement_aws"></a> [aws](#requirement\_aws) | >= 6.0 |
-| <a name="requirement_streamsec"></a> [streamsec](#requirement\_streamsec) | >= 1.17.0 |
+| <a name="requirement_streamsec"></a> [streamsec](#requirement\_streamsec) | >= 1.18.0 |
 
 ## Providers
 
 | Name | Version |
 |------|---------|
-| <a name="provider_aws"></a> [aws](#provider\_aws) | >= 6.0 |
-| <a name="provider_streamsec"></a> [streamsec](#provider\_streamsec) | >= 1.17.0 |
+| <a name="provider_aws"></a> [aws](#provider\_aws) | 6.75.0 |
+| <a name="provider_streamsec"></a> [streamsec](#provider\_streamsec) | 1.18.0 |
 
 ## Modules
 
@@ -78,9 +78,9 @@ No modules.
 
 | Name | Description | Type | Default | Required |
 |------|-------------|------|---------|:--------:|
-| <a name="input_data_store_types"></a> [data\_store\_types](#input\_data\_store\_types) | With scan\_data\_stores: the store types the hub may read in this account, of s3, dynamodb and rds. Only their permissions are granted. Keep them the same as the hub's: the hub's data\_store\_types decides what is scanned, and a type left out here shows as unreadable. | `set(string)` | <pre>[<br/>  "s3",<br/>  "dynamodb",<br/>  "rds"<br/>]</pre> | no |
+| <a name="input_data_store_types"></a> [data\_store\_types](#input\_data\_store\_types) | With scan\_data\_stores: the store types the hub may read in this account, of s3, dynamodb, rds and kinesis (not in the default). Only their permissions are granted. Keep them the same as the hub's: the hub's data\_store\_types decides what is scanned, and a type left out here shows as unreadable. | `set(string)` | <pre>[<br/>  "s3",<br/>  "dynamodb",<br/>  "rds"<br/>]</pre> | no |
 | <a name="input_hub_account_id"></a> [hub\_account\_id](#input\_hub\_account\_id) | Stream Security id of the hub: the integrated AWS account whose volume scanner scans this one (streamsec\_aws\_account's id, not the 12-digit AWS account id). | `string` | n/a | yes |
-| <a name="input_scan_data_stores"></a> [scan\_data\_stores](#input\_scan\_data\_stores) | Let the hub's scanner sample this account's S3 buckets, DynamoDB tables and RDS databases for sensitive data, read only. A database is read from a copy of its latest automated snapshot, shared with the hub account only and deleted after the read. Adds a data role, which only the hub's data scanner can assume. | `bool` | `false` | no |
+| <a name="input_scan_data_stores"></a> [scan\_data\_stores](#input\_scan\_data\_stores) | Let the hub's scanner sample this account's S3 buckets, DynamoDB tables, RDS databases and, if chosen, Kinesis data streams for sensitive data, read only. A database is read from a copy of its latest automated snapshot, shared with the hub account only and deleted after the read. Adds a data role, which only the hub's data scanner can assume. | `bool` | `false` | no |
 | <a name="input_scan_images_at_rest"></a> [scan\_images\_at\_rest](#input\_scan\_images\_at\_rest) | Lets the scanner read any EBS snapshot this account can access, not only the ones it creates, so it can scan the disks of your AMIs. That includes your backup snapshots (AWS Backup, Data Lifecycle Manager and manual ones). It changes or deletes only snapshots carrying its own tag, Purpose=ebs-package-collector. False keeps it to those, and AMIs aren't scanned. | `bool` | `true` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | A map of additional tags to add to the IAM role | `map(string)` | `{}` | no |
 
